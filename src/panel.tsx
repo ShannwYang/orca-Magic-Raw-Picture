@@ -338,9 +338,13 @@ function AssetTile({ a }: { a: AssetSummary }) {
           </Box>
         </ListItem>
       </List>
-      <Button variant="ghost" onPress={() => set(detailId, a.id)}>
-        {a.prompt ? (a.prompt.length > 18 ? `${a.prompt.slice(0, 18)}…` : a.prompt) : a.id}
-      </Button>
+      <List label={`资产名称 ${a.id}`}>
+        <ListItem onPress={() => set(detailId, a.id)}>
+          <Box shrink>
+            <Text size="sm" truncate>{a.prompt || a.id}</Text>
+          </Box>
+        </ListItem>
+      </List>
       {marks.length ? <Text size="xs" muted>{marks.join(' · ')}</Text> : null}
     </Stack>
   )
