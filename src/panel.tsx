@@ -417,6 +417,7 @@ function DetailView() {
       </Card>
       <Row gap="sm" wrap>
         <Button icon="folder" onPress={() => void plugin.request('assets.reveal', { id: a.id }).then(() => set(notice, { tone: 'success', text: '已在 Finder 中定位到该图片' })).catch((err: any) => set(notice, { tone: 'danger', text: `定位失败：${String(err?.message || err)}` }))}>在 Finder 中打开</Button>
+        <Button icon="copy" onPress={() => void plugin.request('assets.copyPath', { id: a.id }).then(() => set(notice, { tone: 'success', text: '已复制文件路径到剪贴板' })).catch((err: any) => set(notice, { tone: 'danger', text: `复制失败：${String(err?.message || err)}` }))}>复制文件路径</Button>
         <Button icon="zap" onPress={() => void useAsReference(a)}>以此图为参考</Button>
         <Button icon="copy" onPress={() => void reusePrompt(a)}>复用提示词</Button>
         <Button tone="danger" variant="outline" icon="delete" onPress={() => void deleteAsset(a.id)}>删除</Button>

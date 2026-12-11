@@ -4,9 +4,58 @@
 import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
+
+/**
+ * 把文本写进系统剪贴板。
+ * macOS 必须用 osascript：worker 沙箱里的 pbcopy 只写进隔离的 pasteboard，桌面读不到；
+ * osascript 走 AppleScript 的 System Events，能写进真实桌面剪贴板（实测）。
+ * 其它平台用标准命令。
+ */
+function copyToClipboard(text: string): Promise<void> {
+  // AppleScript 字符串转义：反斜杠与双引号
+  const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  const tries: Array<{ cmd: string; args: string[]; stdin?: string }> = process.platform === 'darwin'
+    ? [
+      { cmd: '/usr/bin/osascript', args: ['-e', `set the clipboard to "${esc(text)}"`] },
+      { cmd: '/usr/bin/pbcopy', args: [], stdin: text },
+    ]
+    : process.platform === 'win32'
+      ? [{ cmd: 'clip', args: [], stdin: text }]
+      : [{ cmd: 'wl-copy', args: [], stdin: text }, { cmd: 'xclip', args: ['-selection', 'clipboard'], stdin: text }]
+  return new Promise((resolve, reject) => {
+    let i = 0
+    const next = (lastErr?: string) => {
+      if (i >= tries.length) {
+        reject(new Error(`写入剪贴板失败：${lastErr || '无可用命令'}`))
+        return
+      }
+      const t = tries[i++]
+      let child: ReturnType<typeof spawn>
+      try {
+        child = spawn(t.cmd, t.args, { stdio: [t.stdin === undefined ? 'ignore' : 'pipe', 'ignore', 'pipe'] })
+      } catch (err: any) {
+        next(String(err?.message || err))
+        return
+      }
+      let done = false
+      let errText = ''
+      const finish = (ok: boolean, err?: string) => {
+        if (done) return
+        done = true
+        if (ok) resolve()
+        else next(err)
+      }
+      child.stderr?.on('data', (d: Buffer) => { errText += d.toString() })
+      child.on('error', (e) => finish(false, e.message))
+      child.on('close', (code) => finish(code === 0, errText || `${t.cmd} 退出码 ${code}`))
+      if (t.stdin !== undefined) child.stdin.end(t.stdin, 'utf8')
+    }
+    next()
+  })
+}
 
 
 import { checkKey, sniffImage, modelsInclude, pickImageModels } from './shared/校验.js'
@@ -386,6 +435,15 @@ export default function activate(orca: AnyOrca) {
     if (process.platform !== 'darwin') throw new Error('Finder 定位仅支持 macOS')
     // open -R 在 Finder 中选中并显示该文件所在位置
     await execFileAsync('/usr/bin/open', ['-R', abs], { timeout: 10_000 })
+    return { ok: true as const, file: abs }
+  })
+
+  handle('assets.copyPath', async (input: any) => {
+    const rec = findAsset(libRoot(), String(input?.id || ''))
+    if (!rec) throw new Error(`资产不存在：${input?.id}`)
+    const abs = insideLibrary(libRoot(), rec.file)
+    if (!abs || !fs.existsSync(abs)) throw new Error(`文件不存在：${abs || rec.file}`)
+    await copyToClipboard(abs)
     return { ok: true as const, file: abs }
   })
 
