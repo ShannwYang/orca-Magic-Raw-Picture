@@ -479,15 +479,19 @@ function SizePicker() {
 }
 
 /** GPT Image 2.6 可选参数：质量 / 复杂度 / 格式 / 背景 / 审核。留空=不发送，老网关行为不变。 */
+// Orca 的 Select 拒绝空字符串 value（会丢掉整批 options，显示不可用的占位控件），
+// 所以用哨兵值表达「默认」，读写时映射成空串（=不写入请求体）。
+const DEFAULT_OPTION = '__default__'
 function AdvancedParams() {
   const open = read(showAdvanced)
   const opt = (values: string[]) => [
-    { value: '', label: '默认（不发送）' },
+    { value: DEFAULT_OPTION, label: '默认（不发送）' },
     ...values.map((v) => ({ value: v, label: v })),
   ]
   const sel = (label: string, value: string, values: string[], onPick: (v: string) => void) => (
     <Field label={label}>
-      <Select label={label} labelHidden value={value} options={opt(values)} onChange={onPick} />
+      <Select label={label} labelHidden value={value || DEFAULT_OPTION} options={opt(values)}
+        onChange={(v) => onPick(v === DEFAULT_OPTION ? '' : v)} />
     </Field>
   )
   return (
@@ -519,7 +523,7 @@ function Nb3Params() {
   const isMask = task === TASK_MASK
   return (
     <Stack gap="sm">
-      <Callout tone="info">
+      <Callout tone="accent">
         Gemini 原生通道 · Nano Banana 3 专属能力（8K / 拆层 / 分层 SVG / 遮罩 / 透明底）。
         按张计费，拆层按层计费；请求较慢（分层 SVG 可能 40s+）。
       </Callout>
@@ -527,9 +531,13 @@ function Nb3Params() {
         <Select
           label="任务类型"
           labelHidden
-          value={task}
-          options={[...TASKS, { value: TASK_MASK, label: '遮罩局部重绘（底图 + 黑白遮罩）' }].map((t) => ({ value: t.value, label: t.label }))}
-          onChange={(v) => set(draftTask, v)}
+          value={task || DEFAULT_OPTION}
+          options={[
+            { value: DEFAULT_OPTION, label: '普通生成 / 编辑' },
+            ...TASKS.filter((t) => t.value).map((t) => ({ value: t.value, label: t.label })),
+            { value: TASK_MASK, label: '遮罩局部重绘（底图 + 黑白遮罩）' },
+          ]}
+          onChange={(v) => set(draftTask, v === DEFAULT_OPTION ? '' : v)}
         />
       </Field>
       <Row gap="sm" wrap>
@@ -544,9 +552,9 @@ function Nb3Params() {
             onChange={(v) => set(draftNbRatio, v)} />
         </Field>
         <Field label="思考档位">
-          <Select label="思考档位" labelHidden value={read(draftThinking)}
-            options={THINKING_LEVELS.map((x) => ({ value: x.value, label: x.label }))}
-            onChange={(v) => set(draftThinking, v)} />
+          <Select label="思考档位" labelHidden value={read(draftThinking) || DEFAULT_OPTION}
+            options={[{ value: DEFAULT_OPTION, label: '默认（medium）' }, ...THINKING_LEVELS.filter((x) => x.value).map((x) => ({ value: x.value, label: x.label }))]}
+            onChange={(v) => set(draftThinking, v === DEFAULT_OPTION ? '' : v)} />
         </Field>
       </Row>
       {task === 'SVG_LAYERING' ? (
