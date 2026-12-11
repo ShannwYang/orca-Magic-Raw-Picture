@@ -510,7 +510,6 @@ function AdvancedParams() {
             {sel('背景 background', read(draftBackground), BACKGROUND_VALUES, (v) => set(draftBackground, v))}
             {sel('审核 moderation', read(draftModeration), MODERATION_VALUES, (v) => set(draftModeration, v))}
           </Row>
-          <Text size="xs" muted>「默认（不发送）」不会写入请求体，兼容老网关。透明开关仍可用，但与 background 同时设置时以这里的显式选择为准。</Text>
         </Stack>
       ) : null}
     </Stack>
