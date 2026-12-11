@@ -182,8 +182,8 @@ export function validateLibraryRoot(candidate, opts = {}) {
   return { ok: true, error: '', root: target }
 }
 
-export const INTERFACE_KINDS = ['cloud', 'local']
-export const KIND_LABEL = { cloud: '云端 API', local: '本地 ComfyUI' }
+export const INTERFACE_KINDS = ['cloud', 'gemini', 'local']
+export const KIND_LABEL = { cloud: '云端 API', gemini: 'Gemini 原生', local: '本地 ComfyUI' }
 
 export const DEFAULT_COMFY_URL = 'http://127.0.0.1:8188'
 

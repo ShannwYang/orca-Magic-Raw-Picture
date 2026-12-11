@@ -32,6 +32,7 @@ import {
 } from 'orca'
 import type { AssetSummary, InterfaceSummary, LibraryInfo } from './protocol'
 import { sizeFromTierRatio, SIZE_TIERS, SIZE_RATIOS, QUALITY_VALUES, COMPLEXITY_VALUES, BACKGROUND_VALUES, MODERATION_VALUES, OUTPUT_FORMAT_VALUES } from './shared/生成.js'
+import { IMAGE_SIZES, NB3_RATIOS, TASKS, THINKING_LEVELS, TASK_MASK } from './shared/gemini生成.js'
 
 // ---- state ----
 
@@ -71,6 +72,13 @@ const draftFormat = atom('draftFormat', '', { persist: 'plugin' })
 const draftBackground = atom('draftBackground', '', { persist: 'plugin' })
 const draftModeration = atom('draftModeration', '', { persist: 'plugin' })
 const showAdvanced = atom('showAdvanced', false, { persist: 'plugin' })
+// NB3（Gemini 原生专属）
+const draftTask = atom('draftTask', '', { persist: 'plugin' }) // '' | LAYER_DECOMPOSITION | SVG_LAYERING | UPSCALE | MASK_EDIT
+const draftImageSize = atom('draftImageSize', '2K', { persist: 'plugin' })
+const draftNbRatio = atom('draftNbRatio', '1:1', { persist: 'plugin' })
+const draftThinking = atom('draftThinking', '', { persist: 'plugin' })
+const draftBaseImage = atom('draftBaseImage', '', { persist: 'plugin' })
+const draftMaskImage = atom('draftMaskImage', '', { persist: 'plugin' })
 const generating = atom(false)
 const genStage = atom('')
 const genResult = atom<{ lines: string; ok: boolean } | null>(null)
@@ -92,7 +100,7 @@ const settingsData = atom<{
 } | null>(null)
 const editingId = atom<string | null>(null) // null=列表, 'new'=新建, 其它=编辑该接口
 const editForm = atom<Record<string, string> | null>(null)
-const editLocal = atom(false)
+const editKind = atom<'cloud' | 'gemini' | 'local'>('cloud')
 const editKey = atom('')
 const libPathDraft = atom('lib-path', '')
 
@@ -221,9 +229,12 @@ async function startGenerate(): Promise<void> {
   set(genStage, '准备…')
   set(genResult, null)
   const images = read(draftImages).split('\n').map((s) => s.trim()).filter(Boolean)
+  const ifaces = read(settingsData)?.interfaces ?? []
+  const iface = ifaces.find((i) => i.id === read(draftInterface)) ?? ifaces[0]
+  const isGemini = iface?.kind === 'gemini'
   const computedSize = sizeFromTierRatio(read(draftTier), read(draftRatio))
   const size = read(draftSizeMode) === 'auto' ? '' : read(draftSizeMode) === 'ratio' ? computedSize : read(draftSize)
-  if (read(draftSizeMode) === 'ratio' && !size) {
+  if (!isGemini && read(draftSizeMode) === 'ratio' && !size) {
     set(generating, false)
     set(genResult, { lines: '尺寸档位/比例无效，请重新选择。', ok: false })
     return
@@ -232,15 +243,29 @@ async function startGenerate(): Promise<void> {
   // （"input: Invalid input"），请求根本到不了 worker。只装有值的字段。
   const payload: Record<string, unknown> = { prompt: read(draftPrompt) }
   if (images.length) payload.images = images
-  if (size) payload.size = size
-  if (read(draftCount)) payload.count = Number(read(draftCount))
   if (read(draftModel)) payload.model = read(draftModel)
   if (read(draftInterface)) payload.interface = read(draftInterface)
-  if (read(draftQuality)) payload.quality = read(draftQuality)
-  if (read(draftComplexity)) payload.complexity = read(draftComplexity)
-  if (read(draftFormat)) payload.output_format = read(draftFormat)
-  if (read(draftBackground)) payload.background = read(draftBackground)
-  if (read(draftModeration)) payload.moderation = read(draftModeration)
+  if (isGemini) {
+    // Gemini 原生：NB3 专属字段。普通参考图放 images；底图/遮罩单独走 role=base/mask。
+    if (read(draftTask)) payload.task = read(draftTask)
+    if (read(draftImageSize)) payload.imageSize = read(draftImageSize)
+    if (read(draftNbRatio)) payload.aspectRatio = read(draftNbRatio)
+    if (read(draftThinking)) payload.thinkingLevel = read(draftThinking)
+    if (read(draftBackground)) payload.background = read(draftBackground)
+    if (read(draftTask) === TASK_MASK) {
+      if (read(draftBaseImage).trim()) payload.baseImage = read(draftBaseImage).trim()
+      if (read(draftMaskImage).trim()) payload.maskImage = read(draftMaskImage).trim()
+      delete payload.images
+    }
+  } else {
+    if (size) payload.size = size
+    if (read(draftCount)) payload.count = Number(read(draftCount))
+    if (read(draftQuality)) payload.quality = read(draftQuality)
+    if (read(draftComplexity)) payload.complexity = read(draftComplexity)
+    if (read(draftFormat)) payload.output_format = read(draftFormat)
+    if (read(draftBackground)) payload.background = read(draftBackground)
+    if (read(draftModeration)) payload.moderation = read(draftModeration)
+  }
   try {
     await plugin.request('generate.start', payload, { timeoutMs: 10_000 })
   } catch (err: any) {
@@ -488,11 +513,78 @@ function AdvancedParams() {
   )
 }
 
+/** Nano Banana 3 专属能力：8K / 拆层 / 分层 SVG / 放大 / 遮罩重绘 / 透明底。 */
+function Nb3Params() {
+  const task = read(draftTask)
+  const isMask = task === TASK_MASK
+  return (
+    <Stack gap="sm">
+      <Callout tone="info">
+        Gemini 原生通道 · Nano Banana 3 专属能力（8K / 拆层 / 分层 SVG / 遮罩 / 透明底）。
+        按张计费，拆层按层计费；请求较慢（分层 SVG 可能 40s+）。
+      </Callout>
+      <Field label="任务类型">
+        <Select
+          label="任务类型"
+          labelHidden
+          value={task}
+          options={[...TASKS, { value: TASK_MASK, label: '遮罩局部重绘（底图 + 黑白遮罩）' }].map((t) => ({ value: t.value, label: t.label }))}
+          onChange={(v) => set(draftTask, v)}
+        />
+      </Field>
+      <Row gap="sm" wrap>
+        <Field label="档位">
+          <Select label="档位" labelHidden value={read(draftImageSize)}
+            options={IMAGE_SIZES.map((x) => ({ value: x.value, label: x.label }))}
+            onChange={(v) => set(draftImageSize, v)} />
+        </Field>
+        <Field label="比例">
+          <Select label="比例" labelHidden value={read(draftNbRatio)}
+            options={NB3_RATIOS.map((x) => ({ value: x.value, label: x.label }))}
+            onChange={(v) => set(draftNbRatio, v)} />
+        </Field>
+        <Field label="思考档位">
+          <Select label="思考档位" labelHidden value={read(draftThinking)}
+            options={THINKING_LEVELS.map((x) => ({ value: x.value, label: x.label }))}
+            onChange={(v) => set(draftThinking, v)} />
+        </Field>
+      </Row>
+      {task === 'SVG_LAYERING' ? (
+        <Text size="xs" muted>分层 SVG 仅支持 1K / 2K；返回可编辑 SVG + PNG 预览，两张三文件都会入库。</Text>
+      ) : null}
+      {task === 'UPSCALE' ? (
+        <Text size="xs" muted>放大任务请用上方「参考图」填源图（asset:资产id 或本地路径）；8K 源图需不低于 2K。</Text>
+      ) : null}
+      {isMask ? (
+        <Stack gap="xs">
+          <Field label="底图（不透明图）" hint="asset:资产id 或本地路径；遮罩必须与此图同尺寸">
+            <Input label="底图" labelHidden value={read(draftBaseImage)} onChange={(v) => set(draftBaseImage, v)} placeholder="asset:abc123（不透明 JPG/PNG）" />
+          </Field>
+          <Field label="二值遮罩 PNG" hint="白区按提示词重绘，黑区原样保留；必须无损 PNG 且尺寸与底图一致">
+            <Input label="遮罩" labelHidden value={read(draftMaskImage)} onChange={(v) => set(draftMaskImage, v)} placeholder="asset:def456（白改黑留的 PNG）" />
+          </Field>
+          <Button size="xs" variant="ghost" icon="image" onPress={() => set(view, 'assets')}>去资产页挑底图 / 遮罩（详情里「以此图为参考」可填参考图框）</Button>
+        </Stack>
+      ) : null}
+      <Field label="背景">
+        <Select label="背景" labelHidden value={read(draftBackground) || 'AUTO'}
+          options={[
+            { value: 'AUTO', label: 'AUTO（模型决定）' },
+            { value: 'TRANSPARENT', label: 'TRANSPARENT（原生透明 PNG）' },
+            { value: 'OPAQUE', label: 'OPAQUE（不透明）' },
+          ]}
+          onChange={(v) => set(draftBackground, v === 'AUTO' ? '' : v)} />
+      </Field>
+    </Stack>
+  )
+}
+
 function CreateView() {
   const s = read(settingsData)
   const ifaces = s?.interfaces ?? []
   const iface = ifaces.find((i) => i.id === read(draftInterface)) ?? ifaces[0]
   const isLocal = iface?.kind === 'local'
+  const isGemini = iface?.kind === 'gemini'
   const fetched = read(fetchedModels)[iface?.id ?? '']
   const opts = modelOptionsFor(iface, fetched)
   // Select 不接受空值选项：用「默认模型」本身作为首选项表达「跟默认」
@@ -564,21 +656,27 @@ function CreateView() {
           <Field label="模型">{modelSelect}</Field>
         ) : null}
       </Row>
-      <SizePicker />
-      <Row gap="sm">
-        {!isLocal ? (
-          <Field label="张数">
-            <Select
-              label="张数"
-              labelHidden
-              value={read(draftCount)}
-              options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))}
-              onChange={(v) => set(draftCount, v)}
-            />
-          </Field>
-        ) : null}
-      </Row>
-      {!isLocal ? <AdvancedParams /> : null}
+      {isGemini ? (
+        <Nb3Params />
+      ) : (
+        <>
+          <SizePicker />
+          <Row gap="sm">
+            {!isLocal ? (
+              <Field label="张数">
+                <Select
+                  label="张数"
+                  labelHidden
+                  value={read(draftCount)}
+                  options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))}
+                  onChange={(v) => set(draftCount, v)}
+                />
+              </Field>
+            ) : null}
+          </Row>
+          {!isLocal ? <AdvancedParams /> : null}
+        </>
+      )}
       {read(generating) ? (
         <Row gap="sm" align="center">
           <Spinner label="生成中" />
@@ -629,7 +727,7 @@ function SettingsView() {
     <Stack gap="md">
       <Row justify="between">
         <Heading level={3}>设置</Heading>
-        <Button icon="add" onPress={() => { set(editForm, emptyIfaceForm()); set(editLocal, false); set(editingId, 'new') }}>新增接口</Button>
+        <Button icon="add" onPress={() => { set(editForm, emptyIfaceForm()); set(editKind, 'cloud'); set(editingId, 'new') }}>新增接口</Button>
       </Row>
       {list.length === 0 ? (
         <EmptyState
@@ -652,7 +750,7 @@ function SettingsView() {
                     id: it.id, name: it.name, kind: it.kind, baseUrl: it.baseUrl, defaultModel: it.defaultModel,
                     comfy: (it as any).comfy ? JSON.parse(JSON.stringify((it as any).comfy)) : {},
                   } as any)
-                  set(editLocal, it.kind === 'local')
+                  set(editKind, (it.kind === 'local' || it.kind === 'gemini' ? it.kind : 'cloud') as 'cloud' | 'gemini' | 'local')
                   set(editingId, it.id)
                   set(editKey, '')
                 }}>编辑</Button>
@@ -761,7 +859,7 @@ function ModelPicker(props: {
 function InterfaceEditor() {
   const form = read(editForm) ?? emptyIfaceForm()
   const isNew = read(editingId) === 'new'
-  const kind = read(editLocal) ? 'local' : 'cloud'
+  const kind = read(editKind)
   // 本地接口的 comfy 参数（对齐原面板设置页）
   const comfy: any = (form as any).comfy ?? {}
   const setComfy = (k: string, v: string) => {
@@ -783,9 +881,11 @@ function InterfaceEditor() {
         ...(kind === 'local' ? { comfy } : {}),
       }
       if (form.id) iface.id = form.id
-      await plugin.request('settings.saveInterface', { iface })
-      if (read(editKey).trim() && form.id) {
-        await plugin.request('key.save', { interfaceId: form.id, key: read(editKey).trim() })
+      const keyText = read(editKey).trim()
+      // 新建接口 id 由 worker 生成：用行内 apiKey 让 worker 在保存后按 id 落密钥。
+      await plugin.request('settings.saveInterface', keyText ? { iface, apiKey: keyText } : { iface })
+      if (keyText && form.id) {
+        await plugin.request('key.save', { interfaceId: form.id, key: keyText })
       }
       set(editingId, null)
       await loadSettings()
@@ -800,8 +900,24 @@ function InterfaceEditor() {
         <IconButton icon="close" label="返回" onPress={() => set(editingId, null)} />
       </Row>
       <Input label="名称" value={form.name} placeholder="如：云端主接口 / 本地 ComfyUI" onChange={(v) => set(editForm, { ...form, name: v })} />
-      <Switch label="本地 ComfyUI 接口" checked={read(editLocal)} onChange={(v) => set(editLocal, v)} />
-      {kind === 'cloud' ? (
+      <Field label="接口类型">
+        <Select label="接口类型" labelHidden value={kind}
+          options={[
+            { value: 'cloud', label: '云端 API（OpenAI 兼容）' },
+            { value: 'gemini', label: 'Gemini 原生（NB3 全部能力）' },
+            { value: 'local', label: '本地 ComfyUI' },
+          ]}
+          onChange={(v) => set(editKind, v as 'cloud' | 'gemini' | 'local')} />
+      </Field>
+      {kind === 'gemini' ? (
+        <Stack gap="sm">
+          <Input label="Gemini 网关地址" value={form.baseUrl} placeholder="https://aihubmix.com/gemini" onChange={(v) => set(editForm, { ...form, baseUrl: v })} />
+          <Input label="密钥" type="password" value={read(editKey)} placeholder="网关 key（保存后加密存储，只显示末 4 位）" onChange={(v) => set(editKey, v)} />
+          <Input label="默认模型" value={form.defaultModel} placeholder="gemini-nano-banana-3" onChange={(v) => set(editForm, { ...form, defaultModel: v })} />
+          <Text size="xs" muted>填 Gemini 原生根地址（不带 /v1beta）。已知可用：AIHubMix https://aihubmix.com/gemini、老张 https://api.laozhang.ai、CometAPI https://api.cometapi.com。用各家的 key；按张计费，无免费额度。</Text>
+          <Text size="xs" muted>模型固定清单：gemini-nano-banana-3（旗舰）/ gemini-nano-banana-2.1 / gemini-3-pro-image。保存后可在创作页用 NB3 专属控件。</Text>
+        </Stack>
+      ) : kind === 'cloud' ? (
         <Stack gap="sm">
           <Input label="API 地址" value={form.baseUrl} placeholder="https://api.example.com/v1" onChange={(v) => set(editForm, { ...form, baseUrl: v })} />
           <Input label="密钥" type="password" value={read(editKey)} placeholder="sk-…（保存后加密存储，只显示末 4 位）" onChange={(v) => set(editKey, v)} />

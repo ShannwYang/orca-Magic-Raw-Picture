@@ -80,7 +80,10 @@ export function saveAsset(root, bytes, record) {
   const isWebP = bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
     bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
   const isGif = bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
-  const ext = bytes[0] === 0x89 ? '.png' : bytes[1] === 0xd8 ? '.jpg' : isWebP ? '.webp' : isGif ? '.gif' : '.bin'
+  // SVG（分层 SVG 产物）不是栅格图，没有魔数，调用方用 record.forceExt 指定扩展名。
+  const ext = typeof record.forceExt === 'string' && /^\.[a-z0-9]{1,5}$/i.test(record.forceExt)
+    ? record.forceExt.toLowerCase()
+    : bytes[0] === 0x89 ? '.png' : bytes[1] === 0xd8 ? '.jpg' : isWebP ? '.webp' : isGif ? '.gif' : '.bin'
   const id = record.id || makeAssetId(record.createdAt || Date.now())
   const stamp = new Date(record.createdAt || Date.now())
   const ymd = stamp.getFullYear().toString() +

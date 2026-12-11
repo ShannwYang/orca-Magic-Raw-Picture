@@ -29,6 +29,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 // worker.ts is at src/, so the plugin root is one level up
 const PLUGIN_ROOT = path.resolve(HERE, '..')
 const REF_MAX_BYTES = 20 * 1024 * 1024
+const TASK_LABEL: Record<string, string> = {
+  LAYER_DECOMPOSITION: '图层拆分', SVG_LAYERING: '分层 SVG', UPSCALE: '放大', MASK_EDIT: '遮罩重绘',
+}
 // 缩略图缓存：Orca 的 Image 组件只认插件目录内的文件，故把小图落在这里。
 const THUMB_DIR = path.join(PLUGIN_ROOT, '缩略图缓存')
 
@@ -39,7 +42,7 @@ function libRoot(): string {
 
 async function resolveKey(orca: AnyOrca, iface: any) {
   const resolved = await resolveApiKey(orca, iface)
-  if (iface.kind === 'cloud') {
+  if (iface.kind === 'cloud' || iface.kind === 'gemini') {
     if (!resolved.key) throw new Error(failureReport('配置', resolved.error || '密钥未配置'))
     const verdict = checkKey(resolved.key)
     if (!verdict.ok) throw new Error(failureReport('配置', verdict.error))
@@ -50,6 +53,7 @@ async function resolveKey(orca: AnyOrca, iface: any) {
 async function assertModelAvailable(opts: { iface: any; apiKey: string; model: string; images?: unknown[] }) {
   const { iface, apiKey, model, images = [] } = opts
   if (iface.kind === 'local') return { warning: '' }
+  if (iface.kind === 'gemini') return { warning: '' } // Gemini 原生清单协议不同，预检交给请求本身反馈
   let payload
   const { modelCatalogUrl } = await import('./shared/统一生成.js')
   const catalogUrl = modelCatalogUrl(iface, images)
@@ -108,7 +112,8 @@ function referenceRecord(root: string, ref: any) {
 
 function summarizeUsage(usage: any): string {
   if (!usage || typeof usage !== 'object') return ''
-  const total = usage.total_tokens
+  // 兼容两套口径：OpenAI images（total_tokens）与 Gemini（totalTokenCount / candidatesTokenCount）
+  const total = usage.total_tokens ?? usage.totalTokenCount ?? usage.candidatesTokenCount
   const img = usage.output_tokens_details?.image_tokens ?? usage.completion_tokens_details?.image_tokens
   if (!Number.isFinite(total) && !Number.isFinite(img)) return ''
   const parts: string[] = []
@@ -141,7 +146,7 @@ async function runGenerate(orca: AnyOrca, input: any, post: (stage: string) => v
 
   const prepared = await prepare(orca, { interfaceId: input.interface, model: input.model })
   const { settings, iface, resolved, model } = prepared
-  if (iface.kind === 'cloud' && !model) {
+  if ((iface.kind === 'cloud' || iface.kind === 'gemini') && !model) {
     throw new Error(failureReport('配置', `接口「${iface.name}」没有默认模型：请在面板里设定，或调用时传 model`))
   }
 
@@ -164,7 +169,24 @@ async function runGenerate(orca: AnyOrca, input: any, post: (stage: string) => v
     refs = inputImages.map((raw) => readReference(libRoot(), raw))
   }
 
+  // Gemini 原生：给图片打角色（底图 / 遮罩 / 普通参考图），供遮罩重绘与放大使用。
+  if (iface.kind === 'gemini') {
+    const baseTok = typeof input.baseImage === 'string' ? input.baseImage.trim() : ''
+    const maskTok = typeof input.maskImage === 'string' ? input.maskImage.trim() : ''
+    if (baseTok) {
+      const base = readReference(libRoot(), baseTok)
+      base.role = 'base'
+      refs.push(base)
+    }
+    if (maskTok) {
+      const mask = readReference(libRoot(), maskTok)
+      mask.role = 'mask'
+      refs.push(mask)
+    }
+  }
+
   if (iface.kind === 'cloud') post('核验模型…')
+  else if (iface.kind === 'gemini') post(`Gemini 原生：${model || iface.defaultModel}`)
   else post(`本地工作流：${iface.baseUrl}`)
   const pre = await assertModelAvailable({ iface, apiKey: resolved.key, model, images: refs })
 
@@ -182,6 +204,12 @@ async function runGenerate(orca: AnyOrca, input: any, post: (stage: string) => v
       model,
       slot,
       extra,
+      // Gemini 原生专属参数
+      task: input.task,
+      imageSize: input.imageSize,
+      aspectRatio: input.aspectRatio,
+      background: input.background,
+      thinkingLevel: input.thinkingLevel,
     }, async (status: string) => post(status))
   } catch (err: any) {
     throw new Error(failureReport(slot === 'video' ? '视频' : '生成', String(err?.message || err)))
@@ -192,14 +220,20 @@ async function runGenerate(orca: AnyOrca, input: any, post: (stage: string) => v
   const refRecords = refs.map((r) => referenceRecord(libRoot(), r))
   const saved: any[] = []
   for (const [i, result] of (out.results as any[]).entries()) {
-    const info = sniffImage(result.bytes)
+    const isSvg = result.mime === 'image/svg+xml' || /^\s*(<\?xml|[\s\n]*<svg)/.test(String(Buffer.from(result.bytes).slice(0, 256).toString('utf8')))
+    const info = isSvg ? { type: 'svg', width: 0, height: 0 } : sniffImage(result.bytes)
     if (!info) {
       fs.mkdirSync(libPaths.runtime, { recursive: true })
       const dump = path.join(libPaths.runtime, `无效响应-${Date.now()}-${i}.bin`)
       fs.writeFileSync(dump, result.bytes)
-      throw new Error(failureReport('验证', `第 ${i + 1} 张不是有效 PNG/JPEG/WebP/GIF（原字节已留存 ${dump}）`))
+      throw new Error(failureReport('验证', `第 ${i + 1} 张不是有效 PNG/JPEG/WebP/GIF/SVG（原字节已留存 ${dump}）`))
     }
+    // SVG 走 .svg 扩展名：saveAsset 按魔数判扩展，这里用 forceExt 覆盖。
+    const genParams = iface.kind === 'gemini'
+      ? { task: out.task, imageSize: out.imageSize, aspectRatio: input.aspectRatio, background: input.background, thinkingLevel: input.thinkingLevel }
+      : extra
     const record = saveAsset(libRoot(), result.bytes, {
+      ...(isSvg ? { forceExt: '.svg' } : {}),
       sessionId: null,
       sessionTitle: null,
       projectDirectory: null,
@@ -211,8 +245,10 @@ async function runGenerate(orca: AnyOrca, input: any, post: (stage: string) => v
       height: info.height,
       format: info.type,
       alpha: info.type === 'png' || (info.type === 'webp' && transparent),
-      genParams: iface.kind === 'cloud' ? extra : undefined,
-      source: iface.kind === 'local' ? 'comfyui' : 'cloud',
+      genParams: (iface.kind === 'cloud' || iface.kind === 'gemini') ? genParams : undefined,
+      layerIndex: iface.kind === 'gemini' && (out.task === 'LAYER_DECOMPOSITION' || out.task === 'SVG_LAYERING') ? i : undefined,
+      source: iface.kind === 'local' ? 'comfyui' : iface.kind === 'gemini' ? 'gemini' : 'cloud',
+      texts: out.texts && out.texts.length ? out.texts : undefined,
       interfaceId: iface.id,
       interfaceName: iface.name,
       interfaceKind: iface.kind,
@@ -229,16 +265,19 @@ async function runGenerate(orca: AnyOrca, input: any, post: (stage: string) => v
   }
 
   const warnings = [resolved.warning, pre.warning, ...out.warnings].filter(Boolean) as string[]
-  const where = iface.kind === 'local' ? `本地 ComfyUI · ${(SLOT_LABEL as any)[out.slot] || out.slot}` : `云端 ${iface.baseUrl}`
+  const where = iface.kind === 'local' ? `本地 ComfyUI · ${(SLOT_LABEL as any)[out.slot] || out.slot}`
+    : iface.kind === 'gemini' ? `Gemini 原生 ${iface.baseUrl}` : `云端 ${iface.baseUrl}`
+  const taskLabel = (TASK_LABEL as any)[out.task || ''] || out.task
   const lines = [
     saved.length === 1
       ? `已生成并入库：${path.join(libRoot(), saved[0].record.file)}`
-      : `已生成 ${saved.length} 张并入库：`,
-    ...(saved.length === 1 ? [] : saved.map((s, i) => `  ${i + 1}. ${path.join(libRoot(), s.record.file)}`)),
+      : `已生成 ${saved.length} 张并入库（图层/多图）：`,
+    ...(saved.length === 1 ? [] : saved.map((s, i) => `  ${i + 1}${taskLabel ? ` [${taskLabel}]` : ''}. ${path.join(libRoot(), s.record.file)}`)),
     `接口 ${iface.name}（${(KIND_LABEL as any)[iface.kind] || iface.kind}，${where}）`,
     `模型 ${out.model || model}，请求尺寸 ${out.requestedSize}` +
       `，实际 ${saved[0].info.width}x${saved[0].info.height}` +
-      (saved.length > 1 ? '（首张）' : ''),
+      (saved.length > 1 ? '（首张）' : '') +
+      (taskLabel ? `，任务 ${taskLabel}` : ''),
     refRecords.length ? `参考图 ${refRecords.length} 张：${refRecords.map((r) => r.name).join('、')}` : '',
     summarizeUsage(out.usage) ? `用量：${summarizeUsage(out.usage)}` : '',
     `资产 id：${saved.map((s) => s.record.id).join('、')}`,
@@ -441,9 +480,15 @@ export default function activate(orca: AnyOrca) {
 
   handle('settings.saveInterface', async (input: any) => {
     const saved = await upsertInterface(orca, input?.iface || {})
-    // 行内密钥（对齐原 POST /interfaces：可同时带 apiKey）
+    // 行内密钥：新建接口时 id 由 worker 生成，从保存结果里按名字/back-reference 找回 id。
     if (typeof input?.apiKey === 'string' && input.apiKey.trim()) {
-      await saveKey(orca, (input.iface as any).id, input.apiKey.trim())
+      let id = String((input.iface as any)?.id || '').trim()
+      if (!id) {
+        const wanted = String((input.iface as any)?.name || '').trim()
+        const found = (saved?.interfaces || []).find((it: any) => it.name === wanted)
+        id = found?.id || ''
+      }
+      if (id) await saveKey(orca, id, input.apiKey.trim())
     }
     orca.panels.post('settings.changed', {})
     return { settings: saved }
@@ -519,6 +564,25 @@ export default function activate(orca: AnyOrca) {
           models: manual.map((x) => ({ id: x, known: true, note: '手动填写' })),
           templates: SLOTS.map((slot) => describeTemplate(PLUGIN_ROOT, slot, iface.comfy?.workflows?.[slot])),
         }
+      }
+    }
+    if (iface.kind === 'gemini') {
+      // Gemini 原生清单是 /v1beta/models（x-goog-api-key），与 OpenAI /v1/models 不同；
+      // 这里直接给出 NB3 系列固定清单，不浪费一次请求，也不依赖网关是否开放清单端点。
+      const known = ['gemini-nano-banana-3', 'gemini-nano-banana-2.1', 'gemini-3-pro-image']
+      const list = [...new Set([...known, ...manual])].map((id: string) => ({
+        id,
+        known: known.includes(id),
+        note: id === 'gemini-nano-banana-3' ? '旗舰：8K / 拆层 / SVG / 遮罩 / 透明底' : 'Gemini 图像模型',
+      }))
+      return {
+        ok: true as const,
+        kind: 'gemini' as const,
+        interfaceId: iface.id,
+        defaultModel: iface.defaultModel,
+        manual,
+        total: list.length,
+        models: list,
       }
     }
     if (!resolved.key) {
