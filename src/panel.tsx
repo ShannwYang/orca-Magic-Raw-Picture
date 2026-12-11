@@ -320,21 +320,33 @@ function Header() {
   )
 }
 
+/**
+ * 供 label / alt 用的短标题。
+ * Orca 组件对 label 与 alt 有 1024 字符上限（PLUGIN_DECLARATIVE_LIMITS.maxLabelLength），
+ * 超限时整个组件会降级成「X 在此版本的 Orca 中不可用」占位——超长提示词的图就因此显示不出来。
+ * 正文（Text 的 children）另有 16384 上限，详情页展示完整提示词不受影响。
+ */
+function shortTitle(a: AssetSummary): string {
+  const t = (a.prompt || a.id || '').replace(/\s+/g, ' ').trim()
+  return t.length > 120 ? `${t.slice(0, 120)}…` : t
+}
+
 function AssetTile({ a }: { a: AssetSummary }) {
   const src = read(thumbs)[a.id]
   void loadThumb(a.id)
   const marks: string[] = []
   if (a.referenceCount > 0) marks.push(`参${a.referenceCount}`)
   if (a.alpha) marks.push('α')
+  const title = shortTitle(a)
   return (
     <Stack gap="xs" align="stretch">
       {/* 图库格子：用 List+ListItem 包住缩略图，让整块图片可点击（Image/Button 本身都不支持包图） */}
-      <List label={a.prompt || a.id}>
+      <List label={title}>
         <ListItem
           onPress={() => void plugin.request('assets.open', { id: a.id }).catch((err: any) => set(notice, { tone: 'danger', text: `打开失败：${String(err?.message || err)}` }))}
         >
           <Box height={92} background="muted" radius="sm" align="center" justify="center">
-            {src ? <Image src={src} alt={a.prompt || a.id} fit="cover" size="full" /> : <Text size="xs" muted>缩略图生成中…</Text>}
+            {src ? <Image src={src} alt={title} fit="cover" size="full" /> : <Text size="xs" muted>缩略图生成中…</Text>}
           </Box>
         </ListItem>
       </List>
