@@ -47,7 +47,7 @@ orca plugin install Mivimcrs/orca-Magic-Raw-Picture
 
 ## MCP server（Agent 对话入口）
 
-`mcp/server.mjs` 是零依赖 stdio MCP server，提供四个工具：
+`mcp/server.mjs` 是零依赖 stdio MCP server，提供五个工具：
 
 | 工具 | 能力 |
 |---|---|
@@ -55,6 +55,24 @@ orca plugin install Mivimcrs/orca-Magic-Raw-Picture
 | `image_assets_search` | 按关键词/标签搜索资产（只读） |
 | `image_assets_read` | 读一张图，返回 base64；>4.5MB 只给路径（只读） |
 | `image_generate` | **生成图片并自动入库**（会消耗接口额度，20–120 秒） |
+| `image_capabilities` | 查当前接口的能力与**验证状态**（verified / unverified / unsupported），只读 |
+
+### 参考图与遮罩（image_generate）
+
+| 参数 | 说明 |
+|---|---|
+| `referenceImageIds` | 资产库里的图片 id（先 `image_assets_search` 查） |
+| `referenceImagePaths` | 本地图片绝对路径（PNG/JPEG/WebP/GIF，≤20MB） |
+| `maskImagePath` / `maskAssetId` | 局部编辑遮罩，PNG（白区改、黑区留），**尺寸须与底图一致**，二选一 |
+
+规则：
+
+- 服务端自己读图并转成底层格式，**Agent 不用传 base64**。
+- 两个参考图参数可同时给，**顺序为「先 ids、后 paths」**，各自保持给定顺序。
+- 有参考图就走 `/images/edits` 编辑通道；**没有参考图仍是原来的文生图**，行为不变。
+- 参考图 + `transparent` 会把 `background`/`output_format` 一起写进编辑请求（是否生效取决于网关）。
+- **不会静默降级**：给了参考图但底层没走编辑通道、或网关拒绝，会直接报错中止，不会偷偷丢掉参考图当文生图跑。
+- 返回**输入参考图与输出的实际像素尺寸**、**PNG 逐像素透明度检测**；入库记录里带 `referenceIds` / `references`（本地文件会缓存一份进库，原文件删了也能追溯）。
 
 `image_generate` 复用面板「设置」里的接口配置（读插件数据目录的 `storage.json`），因此 **baseUrl / 模型不用重复填**；但**密钥必须另给一份**——面板里的 key 存在 Orca 的 `electron-safe-storage`（macOS 钥匙串）加密文件里，独立 MCP 进程解不开。
 

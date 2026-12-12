@@ -104,11 +104,18 @@ async function generateGemini(opts, onProgress) {
 }
 
 async function generateCloud(opts, onProgress) {
-  const { iface, apiKey, prompt, size, count, images, transparent, extra = {} } = opts
+  const { iface, apiKey, prompt, size, count, images, transparent, extra = {}, mask = null } = opts
   const model = typeof opts.model === 'string' && opts.model.trim()
     ? opts.model.trim()
     : (iface.defaultModel || '')
   if (!model) throw new Error(`接口「${iface.name || iface.id}」没有设置默认模型：请在面板里填写，或调用时用 model 指定`)
+  // OpenDesign 官方 Media API 与 OpenAI 风格 /v1/images/edits 协议不兼容，
+  // 只有它 + 参考图时改道；t2i 与其他网关继续走原 requestImages。
+  const useOpenMedia = isOpenMediaI2I(iface, images)
+  if (mask && useOpenMedia) {
+    // 不静默丢弃遮罩：该协议的编辑请求没有 mask 字段
+    throw new Error('该接口的参考图协议不支持遮罩（mask）：请换用支持 /images/edits 的接口')
+  }
   const common = {
     baseUrl: iface.baseUrl,
     apiKey,
@@ -118,12 +125,11 @@ async function generateCloud(opts, onProgress) {
     count,
     images,
     transparent,
+    mask,
     timeoutMs: iface.timeoutMs || opts.timeoutMs,
     extra,
   }
-  // OpenDesign 官方 Media API 与 OpenAI 风格 /v1/images/edits 协议不兼容，
-  // 只有它 + 参考图时改道；t2i 与其他网关继续走原 requestImages。
-  const out = isOpenMediaI2I(iface, images)
+  const out = useOpenMedia
     ? await requestOpenMediaI2I(common, onProgress)
     : await requestImages(common, onProgress)
   return emptyResult({

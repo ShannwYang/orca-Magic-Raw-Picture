@@ -157,6 +157,7 @@ export function mapHttpError(status, endpoint = '/images/generations', bodyText 
  * @param {number} opts.count
  * @param {Array<{bytes: Buffer|Uint8Array, mime?: string, name?: string}>} [opts.images]
  * @param {boolean} [opts.transparent]
+ * @param {{bytes: Buffer|Uint8Array, mime?: string, name?: string}} [opts.mask] 局部编辑遮罩（仅 /images/edits；PNG，白改黑留，需与底图同尺寸）
  * @param {object} [opts.extra] 2.6 可选参数：quality/complexity/background/moderation/output_format 等
  * @param {number} [opts.timeoutMs]
  * @param {(text: string) => void | Promise<void>} [onProgress]
@@ -164,7 +165,7 @@ export function mapHttpError(status, endpoint = '/images/generations', bodyText 
  */
 export async function requestImages(opts, onProgress) {
   const {
-    baseUrl, apiKey, model, prompt, size, count = 1, images = [], transparent = false, extra = {},
+    baseUrl, apiKey, model, prompt, size, count = 1, images = [], transparent = false, extra = {}, mask = null,
   } = opts
   const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : GEN_TIMEOUT_MS
   const base = String(baseUrl || '').replace(/\/+$/, '')
@@ -180,8 +181,11 @@ export async function requestImages(opts, onProgress) {
   if (images.length && images.length > MAX_REFERENCES) {
     throw new Error(`参考图最多 ${MAX_REFERENCES} 张`)
   }
+  if (mask && !images.length) {
+    throw new Error('遮罩（mask）只能配合参考图/底图使用：请同时提供至少一张参考图')
+  }
   if (images.length && transparent) {
-    warnings.push('参考图模式下未传透明背景参数（该组合尚未验证），出图可能不是透明底')
+    warnings.push('参考图 + 透明底：已把 background/output_format 写入编辑请求，是否生效取决于网关')
   }
 
   const trans = (label) => { try { const r = onProgress?.(label); if (r && typeof r.then === 'function') r.catch(() => {}) } catch { /* 进度失败不阻断 */ } }
@@ -205,9 +209,19 @@ export async function requestImages(opts, onProgress) {
       fd.set('size', requestedSize)
       fd.set('n', String(n))
       setExtra(fd, true)
+      // 透明底：编辑请求同样带上 background/output_format（不覆盖用户显式选择）
+      if (transparent) {
+        if (!fd.has('background')) fd.set('background', 'transparent')
+        if (!fd.has('output_format')) fd.set('output_format', 'png')
+      }
       for (const [i, img] of images.entries()) {
         const bytes = Buffer.isBuffer(img.bytes) ? img.bytes : Buffer.from(img.bytes)
         fd.append('image', new Blob([bytes], { type: img.mime || mimeForName(img.name) }), img.name || `ref-${i + 1}.png`)
+      }
+      // 遮罩：只在编辑请求里传，且必须是图片（调用方负责验成 PNG、与底图同尺寸）
+      if (mask) {
+        const mb = Buffer.isBuffer(mask.bytes) ? mask.bytes : Buffer.from(mask.bytes)
+        fd.set('mask', new Blob([mb], { type: mask.mime || 'image/png' }), mask.name || 'mask.png')
       }
       res = await fetch(`${base}${endpoint}`, {
         method: 'POST',

@@ -8,6 +8,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { findAsset, insideLibrary, saveAsset, cacheReference } from '../src/shared/资产库.js'
+import { sniffImage } from '../src/shared/校验.js'
+import { detectTransparency } from '../src/shared/透明度.js'
 
 const NAME = 'magic_raw_picture'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -111,6 +114,76 @@ function textContent(text) {
   return { content: [{ type: 'text', text }] }
 }
 
+const REF_MAX_BYTES = 20 * 1024 * 1024
+
+/** 读本地参考图：绝对路径、大小上限、格式嗅探。 */
+function readLocalImage(spec, label) {
+  const abs = path.isAbsolute(spec) ? spec : path.resolve(spec)
+  let st
+  try { st = fs.statSync(abs) } catch { throw new Error(`${label}不存在：${spec}`) }
+  if (!st.isFile()) throw new Error(`${label}不是文件：${spec}`)
+  if (st.size > REF_MAX_BYTES) throw new Error(`${label}过大（${(st.size / 1048576).toFixed(1)}MB，上限 20MB）：${spec}`)
+  return { abs, bytes: fs.readFileSync(abs), name: path.basename(abs) }
+}
+
+/** 读资产库里的图：只能读库内文件（insideLibrary 防越界）。 */
+function readAssetImage(root, id, label) {
+  const rec = findAsset(root, String(id || '').trim())
+  if (!rec) throw new Error(`${label}资产不存在：${id}`)
+  const abs = insideLibrary(root, rec.file)
+  if (!abs) throw new Error(`${label}资产路径越界：${id}`)
+  if (!fs.existsSync(abs)) throw new Error(`${label}资产文件缺失：${id}`)
+  return { abs, bytes: fs.readFileSync(abs), name: path.basename(rec.file), assetId: rec.id, file: rec.file }
+}
+
+/** 把读到的图补上格式/尺寸信息；不是有效图片就报错。 */
+function describeImage(raw, label, specForError) {
+  const info = sniffImage(raw.bytes)
+  if (!info) throw new Error(`${label}不是有效 PNG/JPEG/WebP/GIF：${specForError}`)
+  return {
+    ...raw,
+    mime: info.type === 'png' ? 'image/png' : info.type === 'jpg' ? 'image/jpeg' : `image/${info.type}`,
+    width: info.width,
+    height: info.height,
+    format: info.type,
+  }
+}
+
+/**
+ * 参考图：referenceImageIds 在前、referenceImagePaths 在后，各自保持给定顺序。
+ * 服务端负责读图，Agent 不传 base64。
+ */
+function collectReferences(args, root) {
+  const ids = Array.isArray(args?.referenceImageIds) ? args.referenceImageIds : []
+  const paths = Array.isArray(args?.referenceImagePaths) ? args.referenceImagePaths : []
+  if (!ids.length && !paths.length) return []
+  const refs = []
+  for (const id of ids) {
+    if (typeof id !== 'string' || !id.trim()) throw new Error('referenceImageIds 里有空值')
+    refs.push(describeImage(readAssetImage(root, id, '参考图'), '参考图', `asset:${id}`))
+  }
+  for (const p of paths) {
+    if (typeof p !== 'string' || !p.trim()) throw new Error('referenceImagePaths 里有空值')
+    refs.push(describeImage(readLocalImage(p, '参考图'), '参考图', p))
+  }
+  return refs
+}
+
+/** 遮罩：必须是 PNG（白区编辑、黑区保留），只允许一份。 */
+function collectMask(args, root) {
+  const p = String(args?.maskImagePath || '').trim()
+  const id = String(args?.maskAssetId || '').trim()
+  if (!p && !id) return null
+  if (p && id) throw new Error('maskImagePath 与 maskAssetId 只能给一个')
+  const raw = id ? readAssetImage(root, id, '遮罩') : readLocalImage(p, '遮罩')
+  const b = raw.bytes
+  if (!(b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)) {
+    throw new Error(`遮罩必须是 PNG（无损；白区编辑、黑区保留）：${id ? `asset:${id}` : p}`)
+  }
+  const info = sniffImage(b)
+  return { bytes: b, name: 'mask.png', mime: 'image/png', width: info?.width || 0, height: info?.height || 0 }
+}
+
 const TOOLS = [
   {
     name: 'image_assets_status',
@@ -151,7 +224,19 @@ const TOOLS = [
         count: { type: 'integer', description: '生成张数，1–4，默认 1' },
         model: { type: 'string', description: '模型名；不传用接口默认模型' },
         interface: { type: 'string', description: '接口 id；不传用默认接口' },
-        transparent: { type: 'boolean', description: '透明背景（仅云端接口）' },
+        referenceImageIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '参考图：资产库图片 id（先用 image_assets_search 查）。服务端读图并转成底层要求的格式，不需要传 base64。给参考图会走图像编辑通道（/images/edits）。',
+        },
+        referenceImagePaths: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '参考图：本地图片绝对路径（PNG/JPEG/WebP/GIF，≤20MB）。与 referenceImageIds 同时给出时，顺序为「先 ids、后 paths」。',
+        },
+        maskImagePath: { type: 'string', description: '局部编辑遮罩：本地 PNG 绝对路径（白区=要改，黑区=保留；尺寸须与底图一致）' },
+        maskAssetId: { type: 'string', description: '局部编辑遮罩：资产库里的 PNG id。与 maskImagePath 二选一' },
+        transparent: { type: 'boolean', description: '透明背景（参考图模式下也会写入 background/output_format，是否生效取决于网关）' },
         quality: { type: 'string', description: 'GPT Image 2.6：auto/low/medium/high/xhigh/max' },
         complexity: { type: 'string', description: 'GPT Image 2.6：low/medium/high' },
         output_format: { type: 'string', description: 'png/jpeg/webp/gif' },
@@ -163,6 +248,17 @@ const TOOLS = [
         thinkingLevel: { type: 'string', description: 'Gemini NB3 思考档位：MINIMAL/LOW/MEDIUM/HIGH' },
       },
       required: ['prompt'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'image_capabilities',
+    description: '查询当前接口的生成能力与验证状态（verified 已实测 / unverified 未在本渠道验证 / unsupported 不支持）。只读，不消耗额度。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        interface: { type: 'string', description: '接口 id；不传用默认接口' },
+      },
       additionalProperties: false,
     },
   },
@@ -198,7 +294,57 @@ function handleTool(name, args) {
   if (name === 'image_generate') {
     return generateImage(args, root)
   }
+  if (name === 'image_capabilities') {
+    return textContent(describeCapabilities(args))
+  }
   throw new Error(`未知工具：${name}`)
+}
+
+/**
+ * 能力清单：只按「本渠道实际验证过」标注，不把模型理论能力写成已支持。
+ * verified 依据是本项目在这条接口上的实测；未经实测的一律 unverified。
+ */
+function describeCapabilities(args) {
+  const iface = pickInterface(args)
+  if (!iface) return '没有可用接口：请先在面板「设置」里添加接口。'
+  const kind = iface.kind
+  const rows = []
+  const add = (name, status, note) => rows.push({ name, status, note })
+
+  add('text_to_image', 'verified', '文生图（/images/generations），本项目已实测')
+  add('auto_archive', 'verified', '生成结果自动入库并写提示词/模型/接口元数据')
+  add('dimension_report', 'verified', '返回输入参考图与输出的实际像素尺寸')
+
+  if (kind === 'cloud') {
+    add('transparent_png', 'verified', '透明底文生图（gpt-image 2.6 渠道已实测）')
+    add('reference_images', 'unverified', '走 /images/edits 编辑通道；本渠道是否支持未实测，失败会明确报错而非降级')
+    add('mask_edit', 'unverified', '遮罩局部编辑（/images/edits 的 mask 字段）；本渠道未实测')
+    add('multi_reference', 'unverified', `最多 ${4} 张参考图；顺序保留，是否按序生效取决于网关`)
+    add('gemini_native_features', 'unsupported', '当前接口是 OpenAI 兼容云接口，不是 Gemini 原生，拆层/SVG/8K 不可用')
+  } else if (kind === 'gemini') {
+    add('transparent_png', 'unverified', 'Gemini 的 TRANSPARENT 背景，未在本渠道实测')
+    add('reference_images', 'unverified', 'Gemini 原生内联图片输入，未在本渠道实测')
+    add('mask_edit', 'unsupported', 'Gemini 原生协议没有 OpenAI 风格的 mask 字段')
+    add('layer_decomposition', 'unverified', '提示词驱动的拆层，需 NB3 且本渠道未实测')
+    add('svg_layering', 'unverified', '需要 imageConfig.task=SVG_LAYERING 且网关透传')
+    add('upscale_8k', 'unverified', '需要 imageConfig.imageSize=8K 且网关透传')
+  } else {
+    add('reference_images', 'unverified', '本地 ComfyUI 只会上传第一张参考图，模板是否用到取决于工作流')
+    add('transparent_png', 'unverified', '取决于本地工作流模板')
+    add('mask_edit', 'unsupported', '本地工作流模板未声明遮罩输入')
+  }
+  add('transparency_report', 'verified', 'PNG 逐像素 alpha 检测（8-bit 非隔行）；其它格式如实标注未校验')
+
+  const lines = [
+    `接口：${iface.name || iface.id}（${kind}）`,
+    `默认模型：${iface.defaultModel || '未设置'}`,
+    '',
+    '能力清单（verified=本项目在此接口实测过；unverified=未验证；unsupported=不支持）：',
+    ...rows.map((r) => `- ${r.name}\t${r.status}\t${r.note}`),
+    '',
+    '说明：模型名自带的理论能力不等于当前渠道透传能力。reference_images / mask_edit 标记为 unverified 时，调用会真实发起编辑请求；网关不支持会直接报错，不会静默退回文生图。',
+  ]
+  return lines.join('\n')
 }
 
 /** image_generate：复用插件的统一生成内核（cloud / gemini / local），产物自动入库。 */
@@ -220,8 +366,20 @@ async function generateImage(args, root) {
   }
 
   const { generateWithInterface } = await import('../src/shared/统一生成.js')
-  const { saveAsset } = await import('../src/shared/资产库.js')
-  const { sniffImage } = await import('../src/shared/校验.js')
+
+  // 参考图 / 遮罩：服务端读图并转格式，Agent 不需要传 base64
+  const refs = collectReferences(args, root)
+  const mask = collectMask(args, root)
+  if (mask && !refs.length) {
+    throw new Error('遮罩只能配合底图使用：请同时给出 referenceImageIds 或 referenceImagePaths')
+  }
+  if (mask && refs.length && mask.width && refs[0].width &&
+      (mask.width !== refs[0].width || mask.height !== refs[0].height)) {
+    throw new Error(
+      `遮罩尺寸 ${mask.width}x${mask.height} 与底图 ${refs[0].width}x${refs[0].height} 不一致：` +
+      `编辑接口要求遮罩与底图同尺寸`,
+    )
+  }
 
   const extra = {}
   for (const k of ['quality', 'complexity', 'output_format', 'moderation']) {
@@ -237,7 +395,8 @@ async function generateImage(args, root) {
     size: args?.size || '',
     count: args?.count,
     model: args?.model || '',
-    images: [],
+    images: refs,
+    mask,
     transparent: args?.transparent === true,
     task: args?.task || '',
     imageSize: args?.imageSize || '',
@@ -248,14 +407,29 @@ async function generateImage(args, root) {
     timeoutMs: Number(process.env.MAGIC_RAW_PICTURE_TIMEOUT_MS) || 300_000,
   })
 
+  // 不静默降级：给了参考图，但云端请求没走编辑通道 → 直接失败，不要假装成功
+  if (refs.length && iface.kind === 'cloud' && out?.endpoint && !String(out.endpoint).includes('edits')) {
+    throw new Error(
+      `接口没有使用图像编辑通道（实际 endpoint=${out.endpoint}）。` +
+      `已中止，避免把参考图悄悄丢掉降级成文生图；请确认该接口支持 /images/edits`,
+    )
+  }
+
   const results = Array.isArray(out?.results) ? out.results : []
   if (!results.length) throw new Error('接口没有返回图片（响应里没有可解析的图片数据）')
+
+  // 关联记录：资产用 id，本地文件缓存一份进库（原文件删了也能追溯）
+  const referenceIds = refs.filter((r) => r.assetId).map((r) => r.assetId)
+  const references = refs.map((r) => (r.assetId
+    ? { kind: 'asset', id: r.assetId, name: r.name }
+    : { kind: 'path', path: r.abs, file: cacheReference(root, r.bytes, r.name), name: r.name }))
 
   const saved = []
   for (const r of results) {
     const isSvg = String(r?.ext || '').toLowerCase() === 'svg'
     const info = isSvg ? { width: 0, height: 0, type: 'svg' } : sniffImage(r.bytes)
     if (!isSvg && !info) throw new Error('接口返回的不是有效图片（PNG/JPEG/WebP/GIF）')
+    const transparency = detectTransparency(r.bytes)
     const rec = saveAsset(root, r.bytes, {
       ...(isSvg ? { forceExt: '.svg' } : {}),
       sessionId: null,
@@ -268,7 +442,13 @@ async function generateImage(args, root) {
       width: info.width,
       height: info.height,
       format: info.type,
-      alpha: info.type === 'png' || info.type === 'webp',
+      alpha: transparency.hasAlphaChannel,
+      transparency: transparency.verified ? {
+        hasTransparency: transparency.hasTransparency,
+        hasOpaqueArea: transparency.hasOpaqueArea,
+        transparentRatio: transparency.transparentRatio,
+        note: transparency.note,
+      } : { verified: false, note: transparency.note },
       genParams: iface.kind === 'local' ? undefined : extra,
       source: iface.kind === 'local' ? 'comfyui' : iface.kind === 'gemini' ? 'gemini' : 'cloud',
       interfaceId: iface.id,
@@ -277,8 +457,8 @@ async function generateImage(args, root) {
       baseUrl: iface.baseUrl,
       endpoint: out.endpoint || '',
       workflow: out.slot || '',
-      referenceIds: [],
-      references: [],
+      referenceIds,
+      references,
       usage: out.usage,
       tags: ['mcp'],
       note: '',
@@ -291,14 +471,27 @@ async function generateImage(args, root) {
       height: info.height,
       format: info.type,
       bytes: r.bytes.length,
+      transparency,
     })
   }
 
   const lines = [
     `已生成并入库 ${saved.length} 张（接口 ${iface.name}，模型 ${out.model || iface.defaultModel}，密钥来源 ${source || 'n/a'}）`,
-    ...saved.map((s, i) => `${i + 1}. id=${s.id}  ${s.width}x${s.height} ${String(s.format).toUpperCase()}  ${s.abs}`),
+    ...saved.map((s, i) => {
+      const t = s.transparency
+      const tText = t.verified
+        ? `透明度：${t.hasTransparency ? `有（透明区 ${(t.transparentRatio * 100).toFixed(1)}%）` : '无（完全不透明）'}`
+        : `透明度：未校验（${t.note}）`
+      return `${i + 1}. id=${s.id}  实际输出 ${s.width}x${s.height} ${String(s.format).toUpperCase()}  ${s.abs}\n   ${tText}`
+    }),
+    refs.length
+      ? `输入参考图 ${refs.length} 张（顺序：${refs.map((r) => r.assetId || r.abs).join(' → ')}）：\n` +
+        refs.map((r, i) => `  ${i + 1}. ${r.assetId ? `asset:${r.assetId}` : r.abs}  ${r.width}x${r.height} ${String(r.format).toUpperCase()}`).join('\n')
+      : '无参考图（文生图通道）',
+    mask ? `含遮罩：${mask.width}x${mask.height}（局部编辑）` : '',
+    `请求通道：${out.endpoint || '未知'}${out.requestedSize ? `，请求尺寸 ${out.requestedSize}` : ''}`,
     ...(out.warnings?.length ? [`提示：${out.warnings.join('；')}`] : []),
-  ]
+  ].filter(Boolean)
   return textContent(lines.join('\n'))
 }
 
