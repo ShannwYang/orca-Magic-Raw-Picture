@@ -56,28 +56,45 @@ orca plugin install Mivimcrs/orca-Magic-Raw-Picture
 | `image_assets_read` | 读一张图，返回 base64；>4.5MB 只给路径（只读） |
 | `image_generate` | **生成图片并自动入库**（会消耗接口额度，20–120 秒） |
 
-`image_generate` 复用面板「设置」里的接口配置（读插件数据目录的 `storage.json`），因此 **baseUrl / 模型不用重复填**；但**密钥必须通过环境变量提供**——面板里的 key 存在 Orca 的 `electron-safe-storage`（macOS 钥匙串）加密文件里，独立 MCP 进程解不开。
+`image_generate` 复用面板「设置」里的接口配置（读插件数据目录的 `storage.json`），因此 **baseUrl / 模型不用重复填**；但**密钥必须另给一份**——面板里的 key 存在 Orca 的 `electron-safe-storage`（macOS 钥匙串）加密文件里，独立 MCP 进程解不开。
 
-在 Orca → Settings → MCP servers 里手动添加（建议指向**固定的工作区/安装目录路径**；安装目录是 contentHash 子目录，插件每次重装路径都会变）：
+### 为什么不自动注册
+
+manifest 支持 `contributes.mcpServers`，但实测 Orca 1.4.301 **不会解析其中的相对路径**（`args: ["mcp/server.mjs"]` 会按当前工作目录解析，找不到文件），而写绝对路径又绑定插件的 contentHash 安装目录，**每次重装都会失效**。所以用固定位置的启动器代替。
+
+### 一次性部署（两步）
+
+**1. 放启动器**（路径固定，重装插件不受影响）：
+
+```sh
+mkdir -p ~/.config/magic-raw-picture
+# 把仓库里的 mcp/launcher.mjs 复制过去并改名 run.mjs
+cp <插件目录>/mcp/launcher.mjs ~/.config/magic-raw-picture/run.mjs
+```
+
+**2. 在 Orca → Settings → MCP servers 添加一条**：
 
 ```json
 {
-  "mcpServers": {
-    "magic_raw_picture": {
-      "command": "node",
-      "args": ["<插件目录>/mcp/server.mjs"],
-      "env": {
-        "IMAGE_ASSETS_KEY_IF_MXIZZ04M26A1": "sk-你的接口key",
-        "MAGIC_RAW_PICTURE_API_KEY": "sk-你的接口key（通用兜底，可选）"
-      }
-    }
-  }
+  "command": "node",
+  "args": ["/Users/<你>/.config/magic-raw-picture/run.mjs"]
 }
 ```
 
-密钥环境变量优先级：`IMAGE_ASSETS_KEY_<接口ID大写>`（精确到接口）> `MAGIC_RAW_PICTURE_API_KEY` > `IMAGE_ASSETS_API_KEY`。
+**3. 给密钥**（二选一）：
 
-> 想彻底关掉生图能力，直接停用/删除这条 MCP 配置即可；只读查询不受影响。
+```sh
+# 方式 A：写进 0600 文件（推荐，配置文件里不出现明文 key）
+mkdir -p ~/.config/magic-raw-picture
+printf '%s' 'sk-你的key' > ~/.config/magic-raw-picture/key
+chmod 600 ~/.config/magic-raw-picture/key
+```
+
+或在 MCP 条目的 `env` 里设 `IMAGE_ASSETS_KEY_<接口ID大写>` / `MAGIC_RAW_PICTURE_API_KEY`。
+
+密钥优先级：`IMAGE_ASSETS_KEY_<接口ID大写>` > `MAGIC_RAW_PICTURE_API_KEY` > `IMAGE_ASSETS_API_KEY` > `~/.config/magic-raw-picture/key`。
+
+> 想彻底关掉生图能力，停用/删除这条 MCP 配置即可；只读查询不受影响。
 
 ## 开发
 

@@ -54,13 +54,25 @@ function pickInterface(args) {
 }
 
 /**
- * 生图用的密钥：环境变量优先（独立进程读不到 Orca 的加密 secrets）。
- * 依次尝试 IMAGE_ASSETS_KEY_<接口ID>、MAGIC_RAW_PICTURE_API_KEY、IMAGE_ASSETS_API_KEY。
+ * 生图用的密钥。优先级：
+ *   1. 环境变量 IMAGE_ASSETS_KEY_<接口ID> / MAGIC_RAW_PICTURE_API_KEY / IMAGE_ASSETS_API_KEY
+ *   2. 密钥文件（0600）：~/.config/magic-raw-picture/key 或 ~/.magic-raw-picture-key
+ * 面板里的 key 存在 Orca 的 electron-safe-storage（macOS 钥匙串）里，独立进程解不开，
+ * 所以必须另给一份。
  */
 function resolveGenerateKey(iface) {
   for (const name of [envKeyFor(iface.id), 'MAGIC_RAW_PICTURE_API_KEY', 'IMAGE_ASSETS_API_KEY']) {
     const v = String(process.env[name] || '').trim()
     if (v) return { key: v, source: name }
+  }
+  const cfgDir = process.platform === 'win32' && process.env.APPDATA
+    ? path.join(process.env.APPDATA, 'magic-raw-picture')
+    : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'magic-raw-picture')
+  for (const p of [path.join(cfgDir, 'key'), path.join(os.homedir(), '.magic-raw-picture-key')]) {
+    try {
+      const v = fs.readFileSync(p, 'utf8').trim()
+      if (v) return { key: v, source: p }
+    } catch { /* 没这个文件 */ }
   }
   return { key: '', source: '' }
 }
@@ -202,7 +214,8 @@ async function generateImage(args, root) {
   if (!key && iface.kind !== 'local') {
     throw new Error(
       `接口「${iface.name || iface.id}」没有可用密钥。密钥在 Orca 的加密存储里，独立 MCP 进程读不到；` +
-      `请在 MCP 配置的 env 里设置 ${envKeyFor(iface.id)} 或 MAGIC_RAW_PICTURE_API_KEY`,
+      `请设置环境变量 ${envKeyFor(iface.id)}（或 MAGIC_RAW_PICTURE_API_KEY），` +
+      `或把 key 写入文件 ~/.config/magic-raw-picture/key（chmod 600）`,
     )
   }
 
