@@ -1,6 +1,6 @@
 # Magic Raw Picture (Orca 插件)
 
-Orca 插件：在侧边栏直接发起**生图**（文生图 / 参考图生图），图片自动入库；管理**生图资产库**，支持**多接口**（云端图片 API / 本地 ComfyUI 工作流），密钥经 Orca secrets 加密存储。另有独立 MCP server（`mcp/server.mjs`），把资产库的只读查询开放给 Agent。
+Orca 插件：在侧边栏直接发起**生图**（文生图 / 参考图生图），图片自动入库；管理**生图资产库**，支持**多接口**（云端图片 API / 本地 ComfyUI 工作流），密钥经 Orca secrets 加密存储。另有独立 MCP server（`mcp/server.mjs`），把资产库查询**与生图能力**开放给 Agent。
 
 > 由 OpenChamber 扩展 [openchamber-image-assets](https://github.com/Mivimcrs/openchamber-image-assets) 迁移适配而来；资产库目录格式与旧版兼容，旧图直接可见。
 
@@ -47,22 +47,37 @@ orca plugin install Mivimcrs/orca-Magic-Raw-Picture
 
 ## MCP server（Agent 对话入口）
 
-`mcp/server.mjs` 是零依赖 stdio MCP server，提供三个只读工具：`image_assets_status` / `image_assets_search` / `image_assets_read`。
+`mcp/server.mjs` 是零依赖 stdio MCP server，提供四个工具：
 
-在 Orca → Settings → MCP servers 里手动添加（指向插件安装目录里的 `mcp/server.mjs`）：
+| 工具 | 能力 |
+|---|---|
+| `image_assets_status` | 库位置、总数、最近 5 张（只读） |
+| `image_assets_search` | 按关键词/标签搜索资产（只读） |
+| `image_assets_read` | 读一张图，返回 base64；>4.5MB 只给路径（只读） |
+| `image_generate` | **生成图片并自动入库**（会消耗接口额度，20–120 秒） |
+
+`image_generate` 复用面板「设置」里的接口配置（读插件数据目录的 `storage.json`），因此 **baseUrl / 模型不用重复填**；但**密钥必须通过环境变量提供**——面板里的 key 存在 Orca 的 `electron-safe-storage`（macOS 钥匙串）加密文件里，独立 MCP 进程解不开。
+
+在 Orca → Settings → MCP servers 里手动添加（建议指向**固定的工作区/安装目录路径**；安装目录是 contentHash 子目录，插件每次重装路径都会变）：
 
 ```json
 {
   "mcpServers": {
     "magic_raw_picture": {
       "command": "node",
-      "args": ["<插件安装目录>/mcp/server.mjs"]
+      "args": ["<插件目录>/mcp/server.mjs"],
+      "env": {
+        "IMAGE_ASSETS_KEY_IF_MXIZZ04M26A1": "sk-你的接口key",
+        "MAGIC_RAW_PICTURE_API_KEY": "sk-你的接口key（通用兜底，可选）"
+      }
     }
   }
 }
 ```
 
-生图发起仍在面板（或旧版对话工具里）；MCP 侧只开放资产库查询，避免 Agent 侧意外消耗生成额度。
+密钥环境变量优先级：`IMAGE_ASSETS_KEY_<接口ID大写>`（精确到接口）> `MAGIC_RAW_PICTURE_API_KEY` > `IMAGE_ASSETS_API_KEY`。
+
+> 想彻底关掉生图能力，直接停用/删除这条 MCP 配置即可；只读查询不受影响。
 
 ## 开发
 
