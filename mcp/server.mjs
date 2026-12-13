@@ -350,12 +350,13 @@ function describeCapabilities(args) {
   } else if (kind === 'gemini') {
     add('transparent_png', 'verified', '2026-12-14 实测：输出的 PNG 为真 alpha（colorType 6），拆层各层透明区 56%~99.9%')
     add('multi_layer_output', 'verified',
-      '多图层输出：官方无对应 task。用 injectLayerHint=true 注入固定拆层提示词，或自行写进 prompt。' +
-      '2026-12-14 实测 1K：68s 返回 6 张（1 合成 JPG + 1 不透明背景层 + 4 张透明 PNG 层）；边缘有轻微灰晕')
+      '官方无对应 task，靠 injectLayerHint 注入提示词（或自行写进 prompt）。' +
+      '2026-12-14 实测：prompt 不含拆层字样、仅打开开关，48s 返回 5 张' +
+      '（1 合成 JPG + 4 张透明 PNG 元素层，透明区 85.7%~93.4%）；边缘有轻微灰晕')
     add('reference_images', 'unverified', 'Gemini 原生内联图片输入，未在本渠道实测')
-    add('mask_edit', 'unverified',
-      '已接通：底图标 reference_type=BASE_IMAGE、遮罩标 MASK 的 Part（非 OpenAI 的 mask 字段）；' +
-      '请求构造已验证，真实渠道的出图效果未测')
+    add('mask_edit', 'verified',
+      '2026-12-14 实测：白区局部重绘生效——遮罩指定区域改成星空、其余画面完全不变；' +
+      '底图标 reference_type=BASE_IMAGE、遮罩标 MASK（非 OpenAI 的 mask 字段）')
     add('svg_layering', 'unverified', '需要 imageConfig.task=SVG_LAYERING 且网关透传，未实测')
     add('upscale_8k', 'unverified', '需要 imageConfig.imageSize=8K 且网关透传，未实测')
   } else {
