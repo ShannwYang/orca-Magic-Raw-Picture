@@ -256,7 +256,7 @@ const TOOLS = [
         output_format: { type: 'string', description: 'png/jpeg/webp/gif' },
         background: { type: 'string', description: 'auto/opaque/transparent；Gemini 用 AUTO/TRANSPARENT' },
         moderation: { type: 'string', description: 'auto/low' },
-        task: { type: 'string', description: 'Gemini NB3 任务：LAYER_DECOMPOSITION（拆成多张透明层，返回 3-6 张）/ SVG_LAYERING（分层 SVG）/ UPSCALE（放大）/ MASK_EDIT（局部改）' },
+        task: { type: 'string', description: 'Gemini 官方 task，仅支持 SVG_LAYERING（分层 SVG）/ UPSCALE（放大）。拆层等多图需求请写进 prompt，不要用参数表达' },
         imageSize: { type: 'string', description: 'Gemini NB3 档位：1K/2K/4K/8K' },
         aspectRatio: { type: 'string', description: 'Gemini NB3 比例：1:1/3:2/2:3/16:9/9:16/4:3/3:4' },
         thinkingLevel: { type: 'string', description: 'Gemini NB3 思考档位：MINIMAL/LOW/MEDIUM/HIGH' },
@@ -342,8 +342,9 @@ function describeCapabilities(args) {
     add('gemini_native_features', 'unsupported', '当前接口是 OpenAI 兼容云接口，不是 Gemini 原生，拆层/SVG/8K 不可用')
   } else if (kind === 'gemini') {
     add('transparent_png', 'verified', '2026-12-14 实测：输出的 PNG 为真 alpha（colorType 6），拆层各层透明区 56%~99.9%')
-    add('layer_decomposition', 'verified',
-      '2026-12-14 实测：1K 拆层返回 6 张 / 68s（1 张合成 JPG + 1 张不透明背景层 + 4 张透明 PNG 元素层）；边缘有轻微灰晕')
+    add('multi_layer_output', 'verified',
+      '多图层输出靠提示词实现（官方没有对应 task 参数）。2026-12-14 实测 1K：68s 返回 6 张' +
+      '（1 张合成 JPG + 1 张不透明背景层 + 4 张透明 PNG 元素层）；边缘有轻微灰晕')
     add('reference_images', 'unverified', 'Gemini 原生内联图片输入，未在本渠道实测')
     add('mask_edit', 'unverified', '用带 reference_type 的 Part 实现（非 OpenAI 的 mask 字段），未实测')
     add('svg_layering', 'unverified', '需要 imageConfig.task=SVG_LAYERING 且网关透传，未实测')

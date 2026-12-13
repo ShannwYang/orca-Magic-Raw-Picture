@@ -73,7 +73,7 @@ const draftBackground = atom('draftBackground', '', { persist: 'plugin' })
 const draftModeration = atom('draftModeration', '', { persist: 'plugin' })
 const showAdvanced = atom('showAdvanced', false, { persist: 'plugin' })
 // NB3（Gemini 原生专属）
-const draftTask = atom('draftTask', '', { persist: 'plugin' }) // '' | LAYER_DECOMPOSITION | SVG_LAYERING | UPSCALE | MASK_EDIT
+const draftTask = atom('draftTask', '', { persist: 'plugin' }) // '' | SVG_LAYERING | UPSCALE | MASK_EDIT(内部遮罩标记)
 const draftImageSize = atom('draftImageSize', '2K', { persist: 'plugin' })
 const draftNbRatio = atom('draftNbRatio', '1:1', { persist: 'plugin' })
 const draftThinking = atom('draftThinking', '', { persist: 'plugin' })

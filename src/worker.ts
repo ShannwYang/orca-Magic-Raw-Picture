@@ -79,7 +79,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN_ROOT = path.resolve(HERE, '..')
 const REF_MAX_BYTES = 20 * 1024 * 1024
 const TASK_LABEL: Record<string, string> = {
-  LAYER_DECOMPOSITION: '图层拆分', SVG_LAYERING: '分层 SVG', UPSCALE: '放大', MASK_EDIT: '遮罩重绘',
+  SVG_LAYERING: '分层 SVG', UPSCALE: '放大', MASK_EDIT: '遮罩重绘',
 }
 // 缩略图缓存：Orca 的 Image 组件只认插件目录内的文件，故把小图落在这里。
 const THUMB_DIR = path.join(PLUGIN_ROOT, '缩略图缓存')
@@ -295,7 +295,7 @@ async function runGenerate(orca: AnyOrca, input: any, post: (stage: string) => v
       format: info.type,
       alpha: info.type === 'png' || (info.type === 'webp' && transparent),
       genParams: (iface.kind === 'cloud' || iface.kind === 'gemini') ? genParams : undefined,
-      layerIndex: iface.kind === 'gemini' && (out.task === 'LAYER_DECOMPOSITION' || out.task === 'SVG_LAYERING') ? i : undefined,
+      layerIndex: iface.kind === 'gemini' && out.task === 'SVG_LAYERING' ? i : undefined,
       source: iface.kind === 'local' ? 'comfyui' : iface.kind === 'gemini' ? 'gemini' : 'cloud',
       texts: out.texts && out.texts.length ? out.texts : undefined,
       interfaceId: iface.id,

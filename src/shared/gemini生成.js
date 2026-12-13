@@ -1,8 +1,9 @@
 // Gemini 原生 v1beta generateContent 内核：Nano Banana 3 专属能力通道。
 //
-// 为什么单独一套：NB3 的 8K / 图层拆分 / 分层 SVG / 硬遮罩 / 原生透明底
-// 全靠 v1beta 的新字段（imageConfig.task / imageConfig.background /
-// Part.image_metadata.reference_type / imageSize），OpenAI Images 协议透传不了。
+// 为什么单独一套：NB3 的 8K / 分层 SVG / 硬遮罩 / 原生透明底依赖 v1beta 字段
+// （imageConfig.task / imageConfig.background / Part.image_metadata.reference_type /
+// imageSize），OpenAI Images 协议透传不了。
+// 只传输官方可确认的参数；多图层这类没有官方 task 的需求，由调用方写进提示词。
 // Google 官方直连与国内网关的 Gemini 原生路由（AIHubMix / 老张 / CometAPI）
 // 请求体形状一致，只是 baseUrl 与鉴权头不同 —— 这一层只管协议，不绑定服务商。
 //
@@ -24,17 +25,14 @@ export const NB3_RATIOS = [
   { value: '4:5', label: '4:5' }, { value: '5:4', label: '5:4' },
 ]
 
-// 注意：官方只有 UPSCALE / SVG_LAYERING 两个合法 task。
-// 图层拆分是「提示词驱动」的（传一张图 + 拆层提示词，返回多张透明层），
-// 没有专门 task 值 —— 这里用 LAYER_DECOMPOSITION 作为 UI 侧标记，
-// 在 buildRequestBody 里被翻译成「不传 task + 自动补拆层指令」。
+// 官方 task 只有两个合法值：UPSCALE / SVG_LAYERING。
+// 只传输官方可确认的参数；图层拆分这类没有官方 task 的需求，由调用方写进提示词。
+export const OFFICIAL_TASKS = ['UPSCALE', 'SVG_LAYERING']
 export const TASKS = [
   { value: '', label: '普通生成 / 编辑' },
-  { value: 'LAYER_DECOMPOSITION', label: '图层拆分（3–6 张透明层）' },
   { value: 'SVG_LAYERING', label: '分层可编辑 SVG' },
   { value: 'UPSCALE', label: '放大（4K / 8K）' },
 ]
-export const LAYER_HINT = '将这张图拆分为多个独立的透明图层（保留完整画布尺寸），背景层补全为不透明底图。'
 
 export const THINKING_LEVELS = [
   { value: '', label: '默认（medium）' },
@@ -95,7 +93,7 @@ export function extractImages(payload) {
  * 构造 v1beta generateContent 请求体。
  * @param {object} o
  * @param {string} o.prompt
- * @param {string} [o.task] 空 / LAYER_DECOMPOSITION / SVG_LAYERING / UPSCALE / MASK_EDIT
+ * @param {string} [o.task] 空 / SVG_LAYERING / UPSCALE（官方值）；MASK_EDIT 为内部遮罩标记，不写入 imageConfig.task
  * @param {string} [o.imageSize] 1K/2K/4K/8K
  * @param {string} [o.aspectRatio] 1:1 等
  * @param {string} [o.background] AUTO/TRANSPARENT/OPAQUE
@@ -105,11 +103,6 @@ export function extractImages(payload) {
 export function buildRequestBody(o) {
   let prompt = String(o.prompt || '').trim()
   if (!prompt) throw new Error('提示词不能为空')
-  const taskRaw = String(o.task || '').trim().toUpperCase()
-  // 拆层是提示词驱动的：没有合法 task 值，自动补标准拆层指令，确保拿到多层返回。
-  if (taskRaw === 'LAYER_DECOMPOSITION' && !/拆.{0,4}层|layer|decompos/i.test(prompt)) {
-    prompt = `${prompt}\n${LAYER_HINT}`
-  }
   const parts = [{ text: prompt }]
   for (const img of (o.images || [])) {
     const mime = String(img.mime || 'image/png').toLowerCase()
@@ -130,9 +123,15 @@ export function buildRequestBody(o) {
   const bg = pickOne(o.background, ['AUTO', 'TRANSPARENT', 'OPAQUE'])
   if (bg) imageConfig.background = bg
   const task = String(o.task || '').trim().toUpperCase()
-  // 遮罩用 reference_type 表达、拆层用提示词驱动 —— 这两者都不写 imageConfig.task；
-  // 只有 UPSCALE / SVG_LAYERING 是官方合法的 task 值。
-  if (task && task !== TASK_MASK && task !== 'LAYER_DECOMPOSITION') imageConfig.task = task
+  // 遮罩用 reference_type 表达，不写 imageConfig.task；
+  // task 只接受官方值，其余一律报错——不把非官方参数发给服务端。
+  if (task && task !== TASK_MASK) {
+    if (!OFFICIAL_TASKS.includes(task)) {
+      throw new Error(`不支持的 task：${task}。官方仅支持 ${OFFICIAL_TASKS.join(' / ')}；` +
+        `需要拆层/分层请把要求写进提示词，不要用参数表达`)
+    }
+    imageConfig.task = task
+  }
 
   const generationConfig = { responseModalities: ['IMAGE'] }
   if (Object.keys(imageConfig).length) generationConfig.imageConfig = imageConfig
