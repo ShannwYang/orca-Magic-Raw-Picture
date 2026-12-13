@@ -353,7 +353,9 @@ function describeCapabilities(args) {
       '多图层输出：官方无对应 task。用 injectLayerHint=true 注入固定拆层提示词，或自行写进 prompt。' +
       '2026-12-14 实测 1K：68s 返回 6 张（1 合成 JPG + 1 不透明背景层 + 4 张透明 PNG 层）；边缘有轻微灰晕')
     add('reference_images', 'unverified', 'Gemini 原生内联图片输入，未在本渠道实测')
-    add('mask_edit', 'unverified', '用带 reference_type 的 Part 实现（非 OpenAI 的 mask 字段），未实测')
+    add('mask_edit', 'unverified',
+      '已接通：底图标 reference_type=BASE_IMAGE、遮罩标 MASK 的 Part（非 OpenAI 的 mask 字段）；' +
+      '请求构造已验证，真实渠道的出图效果未测')
     add('svg_layering', 'unverified', '需要 imageConfig.task=SVG_LAYERING 且网关透传，未实测')
     add('upscale_8k', 'unverified', '需要 imageConfig.imageSize=8K 且网关透传，未实测')
   } else {

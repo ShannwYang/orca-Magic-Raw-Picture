@@ -72,17 +72,37 @@ export async function generateWithInterface(opts, onProgress) {
 
 /** Gemini 原生 v1beta：NB3 的 8K / 拆层 / SVG / 遮罩 / 透明底走这条。 */
 async function generateGemini(opts, onProgress) {
-  const { iface, apiKey, prompt, images = [] } = opts
+  const { iface, apiKey, prompt, images = [], mask = null } = opts
   const model = typeof opts.model === 'string' && opts.model.trim()
     ? opts.model.trim()
     : (iface.defaultModel || '')
   if (!model) throw new Error(`接口「${iface.name || iface.id}」没有设置默认模型：请填 gemini-nano-banana-3`)
+
+  const warnings = []
+  // Gemini 的 generateContent 没有 n 参数：一次只能出一张（拆层多张是模型自己返回的多个 part）
+  const wantCount = Math.round(Number(opts.count) || 1)
+  if (wantCount > 1) {
+    warnings.push(`Gemini 不支持一次多张（请求 ${wantCount} 张），已按 1 张处理`)
+  }
+
+  // 遮罩：Gemini 用带 reference_type 的 Part 表达，而不是 OpenAI 的 mask 字段。
+  // 把 mask 并进 images：第一张作底图（BASE_IMAGE），遮罩标 MASK。
+  let inputImages = images
+  if (mask) {
+    if (!images.length) throw new Error('遮罩重绘需要一张底图：请同时提供参考图/底图')
+    inputImages = [
+      { ...images[0], role: 'base' },
+      ...images.slice(1),
+      { ...mask, role: 'mask' },
+    ]
+  }
+
   const out = await requestGeminiImage({
     baseUrl: iface.baseUrl,
     apiKey,
     model,
     prompt,
-    images,
+    images: inputImages,
     task: opts.task || '',
     imageSize: opts.imageSize || '',
     aspectRatio: opts.aspectRatio || '',
@@ -97,7 +117,7 @@ async function generateGemini(opts, onProgress) {
     model: out.model,
     prompt,
     results: out.results,
-    warnings: out.warnings,
+    warnings: [...warnings, ...(out.warnings || [])],
     usage: out.usage,
     texts: out.texts,
     task: out.task,

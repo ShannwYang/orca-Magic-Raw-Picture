@@ -231,6 +231,7 @@ export async function requestGeminiImage(opts, onProgress) {
   const {
     baseUrl, apiKey, model, prompt, images = [], task = '', imageSize = '',
     aspectRatio = '', background = '', thinkingLevel = '', timeoutMs = 300_000,
+    injectLayerHint = false,
   } = opts
   const base = String(baseUrl || '').replace(/\/+$/, '')
   if (!base) throw new Error('API 地址未配置')
@@ -238,7 +239,7 @@ export async function requestGeminiImage(opts, onProgress) {
   if (!String(model || '').trim()) throw new Error('模型未配置（如 gemini-nano-banana-3）')
 
   const warnings = validateNB3Options({ task, imageSize, images })
-  const body = buildRequestBody({ prompt, task, imageSize, aspectRatio, background, thinkingLevel, images })
+  const body = buildRequestBody({ prompt, task, imageSize, aspectRatio, background, thinkingLevel, images, injectLayerHint })
   const endpoint = `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`
 
   const trans = (label) => { try { const r = onProgress?.(label); if (r && typeof r.then === 'function') r.catch(() => {}) } catch { /* 进度失败不阻断 */ } }
