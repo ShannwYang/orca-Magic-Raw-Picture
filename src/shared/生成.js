@@ -213,6 +213,8 @@ export async function requestImages(opts, onProgress) {
       if (transparent) {
         if (!fd.has('background')) fd.set('background', 'transparent')
         if (!fd.has('output_format')) fd.set('output_format', 'png')
+        // 要原始 base64：若网关返回图片 URL，下载下来多半是转码后的无 alpha 图
+        if (!fd.has('response_format')) fd.set('response_format', 'b64_json')
       }
       for (const [i, img] of images.entries()) {
         const bytes = Buffer.isBuffer(img.bytes) ? img.bytes : Buffer.from(img.bytes)

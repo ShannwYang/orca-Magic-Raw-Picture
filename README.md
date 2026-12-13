@@ -81,9 +81,17 @@ orca plugin install Mivimcrs/orca-Magic-Raw-Picture
 |---|---|
 | 编辑通道 | ✅ 可用，耗时 49–58s；主体保留、按指令改色 |
 | `size` | ⚠ **松约束**：请求 1024×1536 竖版，实际输出 1536×1024 / 1536×864 **横版**；输出按参考图的构图比例走 |
-| `transparent: true` + 参考图 | ❌ **不生效**：4 次输出全部不透明，模型会**画棋盘格冒充透明背景**（逐像素检测确认无 alpha） |
+| `transparent: true` + 参考图 | ❌ **不生效**——原因见下，**不是模型限制** |
 
-所以：**要真透明底，必须走无参考图的文生图**。参考图模式拿不到真 alpha，`image_generate` 在检测到这种情况时会明确告警，不会让你以为拿到了透明图。
+**透明底失效的真因（已定位）**：该中转站的 `/images/edits` 会丢弃 `background` / `output_format` 字段。
+
+证据：给这两个字段传非法值 `__BOGUS__`，网关仍返回 **200 并正常出图**、无任何校验错误。OpenAI 官方 API 对非法值会回 `400 Invalid value: '__BOGUS__'. Supported values are: 'transparent', 'opaque', 'auto'`。说明字段在解析阶段就被丢掉了，没到上游。
+
+对照：同一时刻、同一 key、同一模型，**文生图**（`/images/generations`，JSON body）用同样字段 → `colorType 6`（RGBA，透明区 81.6%）；**编辑**（multipart）→ `colorType 2`（RGB，无 alpha 通道）。
+
+参考：[OpenAI 图像编辑 API 文档](https://developers.openai.com/api/reference/cli/resources/images/methods/edit)（`background` 合法、要求 `output_format=png|webp`）；[LibreChat #17142](https://github.com/LibreChat-AI/LibreChat/issues/17142) 记录了同一 bug 的另一种形态（中间层未透传 `background`，直接 curl 打 API 就能拿到 RGBA）。
+
+所以：**要真透明底，本渠道只有无参考图的文生图可用**；带参考图想要透明，需要换一个真正透传 `background` 的网关，或在本地做纯色底 + 去背。
 
 `image_generate` 复用面板「设置」里的接口配置（读插件数据目录的 `storage.json`），因此 **baseUrl / 模型不用重复填**；但**密钥必须另给一份**——面板里的 key 存在 Orca 的 `electron-safe-storage`（macOS 钥匙串）加密文件里，独立 MCP 进程解不开。
 

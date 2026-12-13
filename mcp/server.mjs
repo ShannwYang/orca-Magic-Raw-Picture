@@ -319,7 +319,8 @@ function describeCapabilities(args) {
     add('transparent_png', 'verified', '透明底文生图（gpt-image 2.6 渠道已实测，真 alpha）')
     add('reference_images', 'verified', '2026-12-13 实测：/images/edits 可用；主体保留、按指令改色；耗时 49–58s')
     add('transparent_with_reference', 'unsupported',
-      '实测 4 次（含 transparent=true）输出全部不透明——模型会画棋盘格冒充透明，参考图模式拿不到真 alpha')
+      '根因已定位（非模型限制）：本网关 /images/edits 会丢弃 background/output_format——传非法值仍 200 出图、无校验；' +
+      'OpenAI 官方 API 本身支持该参数（gpt-image-2.5 家族，文档+社区实证），换透传网关即可')
     add('size_control_with_reference', 'partial',
       'size 在编辑通道只是松约束：请求 1024×1536 竖版，实际输出 1536×1024 / 1536×864 横版；输出按参考图构图比例走')
     add('mask_edit', 'unverified', '遮罩局部编辑（/images/edits 的 mask 字段）；本渠道未实测')
