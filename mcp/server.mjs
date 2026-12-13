@@ -318,11 +318,11 @@ function describeCapabilities(args) {
   if (kind === 'cloud') {
     add('transparent_png', 'verified', '透明底文生图（gpt-image 2.6 渠道已实测，真 alpha）')
     add('reference_images', 'verified', '2026-12-13 实测：/images/edits 可用；主体保留、按指令改色；耗时 49–58s')
-    add('transparent_with_reference', 'unsupported',
-      '根因已定位（非模型限制）：本网关 /images/edits 会丢弃 background/output_format——传非法值仍 200 出图、无校验；' +
-      'OpenAI 官方 API 本身支持该参数（gpt-image-2.5 家族，文档+社区实证），换透传网关即可')
+    add('transparent_with_reference', 'unverified',
+      '取决于网关是否把 background/output_format 透传给上游。可用「传非法值 background=__BOGUS__」自测：' +
+      '返回 400 说明透传（可支持），返回 200 说明字段被丢弃（必不出透明）；输出 PNG 需为 colorType 6')
     add('size_control_with_reference', 'partial',
-      'size 在编辑通道只是松约束：请求 1024×1536 竖版，实际输出 1536×1024 / 1536×864 横版；输出按参考图构图比例走')
+      'size 在编辑通道通常只是松约束：实测有网关忽略竖版请求、按参考图构图比例输出（请求 1024×1536 得 1536×864）。以返回的实际尺寸为准')
     add('mask_edit', 'unverified', '遮罩局部编辑（/images/edits 的 mask 字段）；本渠道未实测')
     add('multi_reference', 'unverified', `最多 4 张参考图；顺序保留，是否按序生效未实测`)
     add('gemini_native_features', 'unsupported', '当前接口是 OpenAI 兼容云接口，不是 Gemini 原生，拆层/SVG/8K 不可用')
@@ -409,7 +409,7 @@ async function generateImage(args, root) {
     thinkingLevel: args?.thinkingLevel || '',
     background: args?.background || '',
     extra,
-    timeoutMs: Number(process.env.MAGIC_RAW_PICTURE_TIMEOUT_MS) || 300_000,
+    timeoutMs: Number(process.env.MAGIC_RAW_PICTURE_TIMEOUT_MS) || Number(readPluginSettings()?.timeoutMs) || 600_000,
   })
 
   // 不静默降级：给了参考图，但云端请求没走编辑通道 → 直接失败，不要假装成功
