@@ -47,8 +47,16 @@ function pickInterface(args) {
   const s = readPluginSettings()
   const list = (s?.interfaces || []).filter((i) => i.enabled !== false)
   if (!list.length) return null
+  // 1) 显式指定接口
   const wantId = String(args?.interface || '').trim()
   if (wantId) return list.find((i) => i.id === wantId) || null
+  // 2) 给了 model：挑包含该模型的接口（多接口时靠这个路由，比如指定 gemini-nano-banana-3 就走 Gemini 接口）
+  const wantModel = String(args?.model || '').trim()
+  if (wantModel) {
+    const hit = list.find((i) => i.defaultModel === wantModel || (Array.isArray(i.models) && i.models.includes(wantModel)))
+    if (hit) return hit
+  }
+  // 3) 面板设置的默认接口
   if (s?.defaultInterface) {
     const hit = list.find((i) => i.id === s.defaultInterface)
     if (hit) return hit
@@ -71,7 +79,13 @@ function resolveGenerateKey(iface) {
   const cfgDir = process.platform === 'win32' && process.env.APPDATA
     ? path.join(process.env.APPDATA, 'magic-raw-picture')
     : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'magic-raw-picture')
-  for (const p of [path.join(cfgDir, 'key'), path.join(os.homedir(), '.magic-raw-picture-key')]) {
+  // 按接口区分：key.<接口id> 优先，再回落到通用 key。<接口id> 里的非法字符归一成 _
+  const safeId = String(iface?.id || '').replace(/[^A-Za-z0-9_-]/g, '_')
+  for (const p of [
+    ...(safeId ? [path.join(cfgDir, `key.${safeId}`)] : []),
+    path.join(cfgDir, 'key'),
+    path.join(os.homedir(), '.magic-raw-picture-key'),
+  ]) {
     try {
       const v = fs.readFileSync(p, 'utf8').trim()
       if (v) return { key: v, source: p }
@@ -242,7 +256,7 @@ const TOOLS = [
         output_format: { type: 'string', description: 'png/jpeg/webp/gif' },
         background: { type: 'string', description: 'auto/opaque/transparent；Gemini 用 AUTO/TRANSPARENT' },
         moderation: { type: 'string', description: 'auto/low' },
-        task: { type: 'string', description: 'Gemini NB3 任务：SVG_LAYERING / UPSCALE（拆层靠提示词，不传 task）' },
+        task: { type: 'string', description: 'Gemini NB3 任务：LAYER_DECOMPOSITION（拆成多张透明层，返回 3-6 张）/ SVG_LAYERING（分层 SVG）/ UPSCALE（放大）/ MASK_EDIT（局部改）' },
         imageSize: { type: 'string', description: 'Gemini NB3 档位：1K/2K/4K/8K' },
         aspectRatio: { type: 'string', description: 'Gemini NB3 比例：1:1/3:2/2:3/16:9/9:16/4:3/3:4' },
         thinkingLevel: { type: 'string', description: 'Gemini NB3 思考档位：MINIMAL/LOW/MEDIUM/HIGH' },
@@ -327,12 +341,13 @@ function describeCapabilities(args) {
     add('multi_reference', 'unverified', `最多 4 张参考图；顺序保留，是否按序生效未实测`)
     add('gemini_native_features', 'unsupported', '当前接口是 OpenAI 兼容云接口，不是 Gemini 原生，拆层/SVG/8K 不可用')
   } else if (kind === 'gemini') {
-    add('transparent_png', 'unverified', 'Gemini 的 TRANSPARENT 背景，未在本渠道实测')
+    add('transparent_png', 'verified', '2026-12-14 实测：输出的 PNG 为真 alpha（colorType 6），拆层各层透明区 56%~99.9%')
+    add('layer_decomposition', 'verified',
+      '2026-12-14 实测：1K 拆层返回 6 张 / 68s（1 张合成 JPG + 1 张不透明背景层 + 4 张透明 PNG 元素层）；边缘有轻微灰晕')
     add('reference_images', 'unverified', 'Gemini 原生内联图片输入，未在本渠道实测')
-    add('mask_edit', 'unsupported', 'Gemini 原生协议没有 OpenAI 风格的 mask 字段')
-    add('layer_decomposition', 'unverified', '提示词驱动的拆层，需 NB3 且本渠道未实测')
-    add('svg_layering', 'unverified', '需要 imageConfig.task=SVG_LAYERING 且网关透传')
-    add('upscale_8k', 'unverified', '需要 imageConfig.imageSize=8K 且网关透传')
+    add('mask_edit', 'unverified', '用带 reference_type 的 Part 实现（非 OpenAI 的 mask 字段），未实测')
+    add('svg_layering', 'unverified', '需要 imageConfig.task=SVG_LAYERING 且网关透传，未实测')
+    add('upscale_8k', 'unverified', '需要 imageConfig.imageSize=8K 且网关透传，未实测')
   } else {
     add('reference_images', 'unverified', '本地 ComfyUI 只会上传第一张参考图，模板是否用到取决于工作流')
     add('transparent_png', 'unverified', '取决于本地工作流模板')
