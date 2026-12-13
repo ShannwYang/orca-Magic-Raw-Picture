@@ -184,9 +184,8 @@ export async function requestImages(opts, onProgress) {
   if (mask && !images.length) {
     throw new Error('遮罩（mask）只能配合参考图/底图使用：请同时提供至少一张参考图')
   }
-  if (images.length && transparent) {
-    warnings.push('参考图 + 透明底：已把 background/output_format 写入编辑请求，是否生效取决于网关')
-  }
+  // 参考图 + 透明底不再预置 warning：是否真透明由调用方检测输出图的 PNG colorType 判定，
+  // 生成前的猜测容易与实际结果矛盾（有的网关透传、有的丢弃）。
 
   const trans = (label) => { try { const r = onProgress?.(label); if (r && typeof r.then === 'function') r.catch(() => {}) } catch { /* 进度失败不阻断 */ } }
 
