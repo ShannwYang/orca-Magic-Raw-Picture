@@ -326,13 +326,38 @@ function handleTool(name, args) {
  * verified 依据是本项目在这条接口上的实测；未经实测的一律 unverified。
  */
 function describeCapabilities(args) {
-  const iface = pickInterface(args)
-  if (!iface) return '没有可用接口：请先在面板「设置」里添加接口。'
+  const s = readPluginSettings()
+  const list = (s?.interfaces || []).filter((i) => i.enabled !== false)
+  if (!list.length) return '没有可用接口：请先在面板「设置」里添加接口。'
+  const wantId = String(args?.interface || '').trim()
+  const wantModel = String(args?.model || '').trim()
+  // 指定了就只查那一个
+  if (wantId || wantModel) {
+    const iface = pickInterface(args)
+    if (!iface) {
+      return `没有匹配的接口：interface=${wantId || '-'}，model=${wantModel || '-'}。\n` +
+        `已配置：${list.map((i) => `${i.name}(${i.id})`).join('、')}`
+    }
+    return describeInterface(iface)
+  }
+  // 没指定就全列：多接口下默认只看第一个会严重误导
+  if (list.length === 1) return describeInterface(list[0])
+  return [
+    `已配置 ${list.length} 个接口，下面逐个列出；只看其中一个请传 model 或 interface 参数。`,
+    ...list.map((i) => describeInterface(i)),
+  ].join('\n\n' + '─'.repeat(46) + '\n\n')
+}
+
+/** 单个接口的能力清单。 */
+function describeInterface(iface) {
   const kind = iface.kind
   const rows = []
   const add = (name, status, note) => rows.push({ name, status, note })
 
-  add('text_to_image', 'verified', '文生图（/images/generations），本项目已实测')
+  add('text_to_image', 'verified',
+    kind === 'gemini' ? '文生图（v1beta generateContent），本项目已实测'
+      : kind === 'local' ? '文生图（本地 ComfyUI 工作流），本项目已实测'
+      : '文生图（/images/generations），本项目已实测')
   add('auto_archive', 'verified', '生成结果自动入库并写提示词/模型/接口元数据')
   add('dimension_report', 'verified', '返回输入参考图与输出的实际像素尺寸')
 
@@ -346,7 +371,8 @@ function describeCapabilities(args) {
       'size 在编辑通道通常只是松约束：实测有网关忽略竖版请求、按参考图构图比例输出（请求 1024×1536 得 1536×864）。以返回的实际尺寸为准')
     add('mask_edit', 'unverified', '遮罩局部编辑（/images/edits 的 mask 字段）；本渠道未实测')
     add('multi_reference', 'unverified', `最多 4 张参考图；顺序保留，是否按序生效未实测`)
-    add('gemini_native_features', 'unsupported', '当前接口是 OpenAI 兼容云接口，不是 Gemini 原生，拆层/SVG/8K 不可用')
+    add('gemini_native_features', 'unsupported',
+      '本接口不是 Gemini 原生，拆层/SVG/8K 走不了；要这些能力请查 model=gemini-nano-banana-3 的接口')
   } else if (kind === 'gemini') {
     add('transparent_png', 'verified', '2026-12-14 实测：输出的 PNG 为真 alpha（colorType 6），拆层各层透明区 56%~99.9%')
     add('multi_layer_output', 'verified',
@@ -375,7 +401,7 @@ function describeCapabilities(args) {
     '能力清单（verified=实测可用；partial=部分生效/条件受限；unverified=未验证；unsupported=不支持）：',
     ...rows.map((r) => `- ${r.name}\t${r.status}\t${r.note}`),
     '',
-    '说明：模型名自带的理论能力不等于当前渠道透传能力。标注来自真实调用，不是按模型名推测。size / 透明底的限制是在编辑通道上实测出来的；mask_edit 与 multi_reference 仍未实测。',
+    '说明：模型名自带的理论能力不等于当前渠道透传能力。标注来自真实调用，不是按模型名推测。',
   ]
   return lines.join('\n')
 }
