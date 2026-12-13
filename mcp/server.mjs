@@ -253,7 +253,7 @@ const TOOLS = [
   },
   {
     name: 'image_capabilities',
-    description: '查询当前接口的生成能力与验证状态（verified 已实测 / unverified 未在本渠道验证 / unsupported 不支持）。只读，不消耗额度。',
+    description: '查询当前接口的生成能力与验证状态（verified 已实测可用 / partial 部分生效或条件受限 / unverified 未在本渠道验证 / unsupported 不支持）。只读，不消耗额度。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -316,10 +316,14 @@ function describeCapabilities(args) {
   add('dimension_report', 'verified', '返回输入参考图与输出的实际像素尺寸')
 
   if (kind === 'cloud') {
-    add('transparent_png', 'verified', '透明底文生图（gpt-image 2.6 渠道已实测）')
-    add('reference_images', 'unverified', '走 /images/edits 编辑通道；本渠道是否支持未实测，失败会明确报错而非降级')
+    add('transparent_png', 'verified', '透明底文生图（gpt-image 2.6 渠道已实测，真 alpha）')
+    add('reference_images', 'verified', '2026-12-13 实测：/images/edits 可用；主体保留、按指令改色；耗时 49–58s')
+    add('transparent_with_reference', 'unsupported',
+      '实测 4 次（含 transparent=true）输出全部不透明——模型会画棋盘格冒充透明，参考图模式拿不到真 alpha')
+    add('size_control_with_reference', 'partial',
+      'size 在编辑通道只是松约束：请求 1024×1536 竖版，实际输出 1536×1024 / 1536×864 横版；输出按参考图构图比例走')
     add('mask_edit', 'unverified', '遮罩局部编辑（/images/edits 的 mask 字段）；本渠道未实测')
-    add('multi_reference', 'unverified', `最多 ${4} 张参考图；顺序保留，是否按序生效取决于网关`)
+    add('multi_reference', 'unverified', `最多 4 张参考图；顺序保留，是否按序生效未实测`)
     add('gemini_native_features', 'unsupported', '当前接口是 OpenAI 兼容云接口，不是 Gemini 原生，拆层/SVG/8K 不可用')
   } else if (kind === 'gemini') {
     add('transparent_png', 'unverified', 'Gemini 的 TRANSPARENT 背景，未在本渠道实测')
@@ -339,10 +343,10 @@ function describeCapabilities(args) {
     `接口：${iface.name || iface.id}（${kind}）`,
     `默认模型：${iface.defaultModel || '未设置'}`,
     '',
-    '能力清单（verified=本项目在此接口实测过；unverified=未验证；unsupported=不支持）：',
+    '能力清单（verified=实测可用；partial=部分生效/条件受限；unverified=未验证；unsupported=不支持）：',
     ...rows.map((r) => `- ${r.name}\t${r.status}\t${r.note}`),
     '',
-    '说明：模型名自带的理论能力不等于当前渠道透传能力。reference_images / mask_edit 标记为 unverified 时，调用会真实发起编辑请求；网关不支持会直接报错，不会静默退回文生图。',
+    '说明：模型名自带的理论能力不等于当前渠道透传能力。标注来自真实调用，不是按模型名推测。size / 透明底的限制是在编辑通道上实测出来的；mask_edit 与 multi_reference 仍未实测。',
   ]
   return lines.join('\n')
 }
@@ -482,7 +486,10 @@ async function generateImage(args, root) {
       const tText = t.verified
         ? `透明度：${t.hasTransparency ? `有（透明区 ${(t.transparentRatio * 100).toFixed(1)}%）` : '无（完全不透明）'}`
         : `透明度：未校验（${t.note}）`
-      return `${i + 1}. id=${s.id}  实际输出 ${s.width}x${s.height} ${String(s.format).toUpperCase()}  ${s.abs}\n   ${tText}`
+      const sizeNote = (args?.size && s.width && `${s.width}x${s.height}` !== String(args.size))
+        ? `  ⚠ 尺寸被网关调整：请求 ${args.size}，实际 ${s.width}x${s.height}`
+        : ''
+      return `${i + 1}. id=${s.id}  实际输出 ${s.width}x${s.height} ${String(s.format).toUpperCase()}  ${s.abs}\n   ${tText}${sizeNote}`
     }),
     refs.length
       ? `输入参考图 ${refs.length} 张（顺序：${refs.map((r) => r.assetId || r.abs).join(' → ')}）：\n` +
@@ -492,6 +499,15 @@ async function generateImage(args, root) {
     `请求通道：${out.endpoint || '未知'}${out.requestedSize ? `，请求尺寸 ${out.requestedSize}` : ''}`,
     ...(out.warnings?.length ? [`提示：${out.warnings.join('；')}`] : []),
   ].filter(Boolean)
+
+  // 质量反馈：要了透明底但实际不透明 / 参考图模式下透明底不可用
+  const wantsTransparent = args?.transparent === true
+  if (wantsTransparent && saved.some((s) => s.transparency.verified && !s.transparency.hasTransparency)) {
+    lines.push(refs.length
+      ? '⚠ 你要了透明底，但实测本渠道「参考图模式」不支持真 alpha：输出不透明（模型会画棋盘格冒充透明）。需要真透明请改用无参考图的文生图。'
+      : '⚠ 你要了透明底，但输出检测为完全不透明；该网关这次没有返回真 alpha。')
+  }
+
   return textContent(lines.join('\n'))
 }
 
