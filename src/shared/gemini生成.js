@@ -26,8 +26,10 @@ export const NB3_RATIOS = [
 ]
 
 // 官方 task 只有两个合法值：UPSCALE / SVG_LAYERING。
-// 只传输官方可确认的参数；图层拆分这类没有官方 task 的需求，由调用方写进提示词。
+// 只传输官方可确认的参数。图层拆分没有官方 task —— 它是一个「提示词注入开关」：
+// 勾选后由调用方显式要求，本模块把下面这段固定文本追加到提示词末尾，不作为任何 API 参数发送。
 export const OFFICIAL_TASKS = ['UPSCALE', 'SVG_LAYERING']
+export const LAYER_HINT = '将这张图拆分为多个独立的透明图层（保留完整画布尺寸），背景层补全为不透明底图。'
 export const TASKS = [
   { value: '', label: '普通生成 / 编辑' },
   { value: 'SVG_LAYERING', label: '分层可编辑 SVG' },
@@ -94,6 +96,7 @@ export function extractImages(payload) {
  * @param {object} o
  * @param {string} o.prompt
  * @param {string} [o.task] 空 / SVG_LAYERING / UPSCALE（官方值）；MASK_EDIT 为内部遮罩标记，不写入 imageConfig.task
+ * @param {boolean} [o.injectLayerHint] 提示词注入开关（非 API 参数）：为 true 时在提示词末尾追加 LAYER_HINT
  * @param {string} [o.imageSize] 1K/2K/4K/8K
  * @param {string} [o.aspectRatio] 1:1 等
  * @param {string} [o.background] AUTO/TRANSPARENT/OPAQUE
@@ -103,6 +106,11 @@ export function extractImages(payload) {
 export function buildRequestBody(o) {
   let prompt = String(o.prompt || '').trim()
   if (!prompt) throw new Error('提示词不能为空')
+  // injectLayerHint 是「提示词注入开关」，不是 API 参数：
+  // 只有显式开启且提示词里还没提到拆层时才追加，避免与调用方自己的写法重复。
+  if (o.injectLayerHint === true && !/拆.{0,4}层|图层|layer|decompos/i.test(prompt)) {
+    prompt = `${prompt}\n${LAYER_HINT}`
+  }
   const parts = [{ text: prompt }]
   for (const img of (o.images || [])) {
     const mime = String(img.mime || 'image/png').toLowerCase()

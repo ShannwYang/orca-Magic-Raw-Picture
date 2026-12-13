@@ -256,7 +256,14 @@ const TOOLS = [
         output_format: { type: 'string', description: 'png/jpeg/webp/gif' },
         background: { type: 'string', description: 'auto/opaque/transparent；Gemini 用 AUTO/TRANSPARENT' },
         moderation: { type: 'string', description: 'auto/low' },
-        task: { type: 'string', description: 'Gemini 官方 task，仅支持 SVG_LAYERING（分层 SVG）/ UPSCALE（放大）。拆层等多图需求请写进 prompt，不要用参数表达' },
+        task: { type: 'string', description: 'Gemini 官方 task，仅支持 SVG_LAYERING（分层 SVG）/ UPSCALE（放大）。拆层没有官方参数，见 injectLayerHint' },
+        injectLayerHint: {
+          type: 'boolean',
+          description: '【非官方参数，只是提示词注入开关】为 true 时在 prompt 末尾追加固定文字：'
+            + '「将这张图拆分为多个独立的透明图层（保留完整画布尺寸），背景层补全为不透明底图。」'
+            + '不会向接口传任何额外字段。若 prompt 里已提到拆层/图层/layer 则不会重复追加；'
+            + '想自己控制分层措辞就别开它，直接写进 prompt。',
+        },
         imageSize: { type: 'string', description: 'Gemini NB3 档位：1K/2K/4K/8K' },
         aspectRatio: { type: 'string', description: 'Gemini NB3 比例：1:1/3:2/2:3/16:9/9:16/4:3/3:4' },
         thinkingLevel: { type: 'string', description: 'Gemini NB3 思考档位：MINIMAL/LOW/MEDIUM/HIGH' },
@@ -343,8 +350,8 @@ function describeCapabilities(args) {
   } else if (kind === 'gemini') {
     add('transparent_png', 'verified', '2026-12-14 实测：输出的 PNG 为真 alpha（colorType 6），拆层各层透明区 56%~99.9%')
     add('multi_layer_output', 'verified',
-      '多图层输出靠提示词实现（官方没有对应 task 参数）。2026-12-14 实测 1K：68s 返回 6 张' +
-      '（1 张合成 JPG + 1 张不透明背景层 + 4 张透明 PNG 元素层）；边缘有轻微灰晕')
+      '多图层输出：官方无对应 task。用 injectLayerHint=true 注入固定拆层提示词，或自行写进 prompt。' +
+      '2026-12-14 实测 1K：68s 返回 6 张（1 合成 JPG + 1 不透明背景层 + 4 张透明 PNG 层）；边缘有轻微灰晕')
     add('reference_images', 'unverified', 'Gemini 原生内联图片输入，未在本渠道实测')
     add('mask_edit', 'unverified', '用带 reference_type 的 Part 实现（非 OpenAI 的 mask 字段），未实测')
     add('svg_layering', 'unverified', '需要 imageConfig.task=SVG_LAYERING 且网关透传，未实测')
@@ -420,6 +427,7 @@ async function generateImage(args, root) {
     mask,
     transparent: args?.transparent === true,
     task: args?.task || '',
+    injectLayerHint: args?.injectLayerHint === true,
     imageSize: args?.imageSize || '',
     aspectRatio: args?.aspectRatio || '',
     thinkingLevel: args?.thinkingLevel || '',

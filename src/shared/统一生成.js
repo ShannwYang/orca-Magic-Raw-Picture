@@ -88,6 +88,7 @@ async function generateGemini(opts, onProgress) {
     aspectRatio: opts.aspectRatio || '',
     background: opts.background || '',
     thinkingLevel: opts.thinkingLevel || '',
+    injectLayerHint: opts.injectLayerHint === true,
     timeoutMs: iface.timeoutMs || opts.timeoutMs || 300_000,
   }, onProgress)
   return emptyResult({

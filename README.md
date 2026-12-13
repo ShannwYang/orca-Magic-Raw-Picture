@@ -64,6 +64,7 @@ orca plugin install Mivimcrs/orca-Magic-Raw-Picture
 | `referenceImageIds` | 资产库里的图片 id（先 `image_assets_search` 查） |
 | `referenceImagePaths` | 本地图片绝对路径（PNG/JPEG/WebP/GIF，≤20MB） |
 | `maskImagePath` / `maskAssetId` | 局部编辑遮罩，PNG（白区改、黑区留），**尺寸须与底图一致**，二选一 |
+| `injectLayerHint` | **非官方参数，只是提示词注入开关**：为 true 时在 `prompt` 末尾追加「将这张图拆分为多个独立的透明图层（保留完整画布尺寸），背景层补全为不透明底图。」，不向接口传任何额外字段。`prompt` 里已提到拆层/图层/layer 时不重复追加。要自定义分层措辞就别开它 |
 
 规则：
 

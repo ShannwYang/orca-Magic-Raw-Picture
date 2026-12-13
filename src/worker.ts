@@ -259,6 +259,7 @@ async function runGenerate(orca: AnyOrca, input: any, post: (stage: string) => v
       aspectRatio: input.aspectRatio,
       background: input.background,
       thinkingLevel: input.thinkingLevel,
+      injectLayerHint: input.injectLayerHint === true,
     }, async (status: string) => post(status))
   } catch (err: any) {
     throw new Error(failureReport(slot === 'video' ? '视频' : '生成', String(err?.message || err)))

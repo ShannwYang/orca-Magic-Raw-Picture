@@ -32,7 +32,7 @@ import {
 } from 'orca'
 import type { AssetSummary, InterfaceSummary, LibraryInfo } from './protocol'
 import { sizeFromTierRatio, SIZE_TIERS, SIZE_RATIOS, QUALITY_VALUES, COMPLEXITY_VALUES, BACKGROUND_VALUES, MODERATION_VALUES, OUTPUT_FORMAT_VALUES } from './shared/生成.js'
-import { IMAGE_SIZES, NB3_RATIOS, TASKS, THINKING_LEVELS, TASK_MASK } from './shared/gemini生成.js'
+import { IMAGE_SIZES, NB3_RATIOS, TASKS, THINKING_LEVELS, TASK_MASK, LAYER_HINT } from './shared/gemini生成.js'
 
 // ---- state ----
 
@@ -74,6 +74,8 @@ const draftModeration = atom('draftModeration', '', { persist: 'plugin' })
 const showAdvanced = atom('showAdvanced', false, { persist: 'plugin' })
 // NB3（Gemini 原生专属）
 const draftTask = atom('draftTask', '', { persist: 'plugin' }) // '' | SVG_LAYERING | UPSCALE | MASK_EDIT(内部遮罩标记)
+// 图层拆分：不是 API 参数，勾选后把 LAYER_HINT 追加进提示词
+const draftInjectLayerHint = atom('draftInjectLayerHint', false, { persist: 'plugin' })
 const draftImageSize = atom('draftImageSize', '2K', { persist: 'plugin' })
 const draftNbRatio = atom('draftNbRatio', '1:1', { persist: 'plugin' })
 const draftThinking = atom('draftThinking', '', { persist: 'plugin' })
@@ -252,6 +254,7 @@ async function startGenerate(): Promise<void> {
     if (read(draftNbRatio)) payload.aspectRatio = read(draftNbRatio)
     if (read(draftThinking)) payload.thinkingLevel = read(draftThinking)
     if (read(draftBackground)) payload.background = read(draftBackground)
+    if (read(draftInjectLayerHint)) payload.injectLayerHint = true
     if (read(draftTask) === TASK_MASK) {
       if (read(draftBaseImage).trim()) payload.baseImage = read(draftBaseImage).trim()
       if (read(draftMaskImage).trim()) payload.maskImage = read(draftMaskImage).trim()
@@ -555,6 +558,24 @@ function Nb3Params() {
           ]}
           onChange={(v) => set(draftTask, v === DEFAULT_OPTION ? '' : v)}
         />
+      </Field>
+      <Field
+        label="图层拆分（非官方参数）"
+        hint="官方没有拆层这个 task 参数。勾选只是在提示词末尾追加一段固定文字，不会传给接口任何额外参数。"
+      >
+        <Stack gap="xs">
+          <Switch
+            label="在提示词末尾自动追加拆层指令"
+            checked={read(draftInjectLayerHint)}
+            onChange={(v) => set(draftInjectLayerHint, v)}
+          />
+          <Text size="xs" muted>
+            会追加：{LAYER_HINT}
+          </Text>
+          <Text size="xs" muted>
+            想自己控制分层措辞：保持不勾，直接把写法写进上面的提示词；若提示词里已提到「拆层/图层/layer」，即使勾选也不会重复追加。
+          </Text>
+        </Stack>
       </Field>
       <Row gap="sm" wrap>
         <Field label="档位">
