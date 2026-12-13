@@ -464,7 +464,7 @@ async function generateImage(args, root) {
     thinkingLevel: args?.thinkingLevel || '',
     background: args?.background || '',
     extra,
-    timeoutMs: Number(process.env.MAGIC_RAW_PICTURE_TIMEOUT_MS) || Number(readPluginSettings()?.timeoutMs) || 600_000,
+    timeoutMs: Number(process.env.MAGIC_RAW_PICTURE_TIMEOUT_MS) || Number(readPluginSettings()?.timeoutMs) || 900_000,
   })
 
   // 不静默降级：给了参考图，但云端请求没走编辑通道 → 直接失败，不要假装成功

@@ -260,6 +260,8 @@ async function runGenerate(orca: AnyOrca, input: any, post: (stage: string) => v
       background: input.background,
       thinkingLevel: input.thinkingLevel,
       injectLayerHint: input.injectLayerHint === true,
+      // 超时跟随面板设置；此前没传，底层一直用 300s 默认值，长任务（2K/4K 拆层）必被误杀
+      timeoutMs: settings.timeoutMs,
     }, async (status: string) => post(status))
   } catch (err: any) {
     throw new Error(failureReport(slot === 'video' ? '视频' : '生成', String(err?.message || err)))
