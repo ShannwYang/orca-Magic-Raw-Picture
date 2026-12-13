@@ -353,7 +353,9 @@ function describeCapabilities(args) {
       '官方无对应 task，靠 injectLayerHint 注入提示词（或自行写进 prompt）。' +
       '2026-12-14 实测：prompt 不含拆层字样、仅打开开关，48s 返回 5 张' +
       '（1 合成 JPG + 4 张透明 PNG 元素层，透明区 85.7%~93.4%）；边缘有轻微灰晕')
-    add('reference_images', 'unverified', 'Gemini 原生内联图片输入，未在本渠道实测')
+    add('reference_images', 'verified',
+      '2026-12-14 实测：参考图作底图输入生效（拆层与遮罩重绘均基于参考图完成）；' +
+      '走 inlineData，底图可标 reference_type=BASE_IMAGE')
     add('mask_edit', 'verified',
       '2026-12-14 实测：白区局部重绘生效——遮罩指定区域改成星空、其余画面完全不变；' +
       '底图标 reference_type=BASE_IMAGE、遮罩标 MASK（非 OpenAI 的 mask 字段）')
