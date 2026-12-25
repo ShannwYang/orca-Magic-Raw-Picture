@@ -82,6 +82,8 @@ const TASK_LABEL: Record<string, string> = {
   SVG_LAYERING: '分层 SVG', UPSCALE: '放大', MASK_EDIT: '遮罩重绘',
 }
 // 缩略图缓存：Orca 的 Image 组件只认插件目录内的文件，故把小图落在这里。
+// 注意：必须用 dev load 方式运行插件，不能用 orca plugin install——
+// 安装态副本会做 contentHash 校验，运行时往 rootDir 写文件会让下次重启 Orca 校验失败。
 const THUMB_DIR = path.join(PLUGIN_ROOT, '缩略图缓存')
 
 // ---- 资产库根目录：环境变量 > 自定义路径（location.json，与旧扩展共用）> 用户主目录默认 ----

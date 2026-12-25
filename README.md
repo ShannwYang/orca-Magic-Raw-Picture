@@ -6,11 +6,13 @@ Orca 插件：在侧边栏直接发起**生图**（文生图 / 参考图生图�
 
 ## 安装
 
+**必须用开发模式从源码目录加载，不要用 `orca plugin install`：**
+
 ```
-orca plugin install Mivimcrs/orca-Magic-Raw-Picture
+orca plugin dev load /path/to/magic-raw-picture --approve <fingerprint>
 ```
 
-或在 Orca → Settings → Plugins 里用 Git URL 安装。安装时会列出插件申请的权限（自有存储 / 加密密钥 / 自有设置），确认后启用。
+原因：Orca 的 `Image` 组件只认插件目录内的文件，所以 worker 会把缩略图写到插件根的 `缩略图缓存/`。而 `orca plugin install` 装出的副本受 contentHash 完整性校验，运行时写入缩略图后目录内容就和 contentHash 不一致；**下次重启 Orca** 校验失败，插件被判 invalid，面板报 `Failed to fetch dynamically imported module: orca-plugin-frame://…/src/panel.tsx`（这会被误认为"升级 Orca 后插件坏了"）。开发模式目录不参与 contentHash 校验，且改源码会自动重载；数据仍存在同名 plugin key 的 plugins-data 下。首次加载会列出权限（自有存储 / 加密密钥 / 自有设置），确认后启用。
 
 ## 组成
 
@@ -158,7 +160,7 @@ git tag vX.Y.Z && git push origin main --tags
 
 ---
 
-**English (summary):** Magic Raw Picture is an Orca plugin for image generation (text-to-image and image-to-image via cloud image APIs or a local ComfyUI) with a built-in asset library. The sidebar panel offers assets browsing, a create form, and multi-interface settings; API keys are stored encrypted via Orca secrets. A standalone zero-dependency MCP server (`mcp/server.mjs`) exposes read-only asset-library queries to agents. Migrated from the OpenChamber extension `openchamber-image-assets` — the library format is compatible, so existing assets carry over. Install with `orca plugin install Mivimcrs/orca-Magic-Raw-Picture`.
+**English (summary):** Magic Raw Picture is an Orca plugin for image generation (text-to-image and image-to-image via cloud image APIs or a local ComfyUI) with a built-in asset library. The sidebar panel offers assets browsing, a create form, and multi-interface settings; API keys are stored encrypted via Orca secrets. A standalone zero-dependency MCP server (`mcp/server.mjs`) exposes read-only asset-library queries to agents. Migrated from the OpenChamber extension `openchamber-image-assets` — the library format is compatible, so existing assets carry over. Load it from a source folder with `orca plugin dev load <dir> --approve <fingerprint>` (do **not** use `orca plugin install`: the worker writes runtime thumbnails into the plugin root, which breaks the installed copy's contentHash check on the next Orca restart).
 
 ## License
 
