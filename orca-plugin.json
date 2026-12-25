@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "magic-raw-picture",
   "name": "Magic Raw Picture",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "多接口生图（云端图片 API / 本地 ComfyUI 工作流）：文生图、参考图生图、资产库管理；密钥加密存储。",
   "repository": "https://github.com/Mivimcrs/orca-Magic-Raw-Picture",
   "license": "MIT",
